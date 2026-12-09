@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alphacast · SN61 alpha outlook</title>
+<meta name="description" content="Distribution forecasts for the Bittensor subnet 61 alpha price, built from raw on-chain pool data and scored out of sample.">
+<meta name="theme-color" content="#07080b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>
+  /* pick the mode before first paint: a saved choice, else the system setting */
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("ac-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <a class="brand" href="#/">
+      <span class="brand-mark"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M5 18 L33 3 L33 33 Z" fill="#4a9af2" fill-opacity=".28"/><path d="M5 18 L33 8 L33 28 Z" fill="#4a9af2" fill-opacity=".55"/><path d="M5 18 L33 13 L33 23 Z" fill="#4a9af2"/><circle cx="5" cy="18" r="4" fill="#ef7a3a"/></svg></span>
+      <span><span class="brand-name">alphacast</span><span class="brand-sub" style="display:block">SN61 alpha outlook</span></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Pages"></nav>
+    <div class="pulse" id="pulse"></div>
+    <div class="side-foot">Research project. Not financial advice.</div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <div class="main">
+    <header class="topbar">
+      <button class="ibtn menu-btn" id="menu" type="button" aria-label="Open navigation"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <div class="crumb"><span>alphacast</span><span>/</span><b id="crumb-page"></b></div>
+      <div class="sp"></div>
+      <span class="chip hide-sm" id="asof-chip"></span>
+      <span class="chip gold hide-sm">Research · not financial advice</span>
+      <button class="ibtn" id="theme" type="button" aria-label="Toggle light or dark mode"></button>
+      <a class="ibtn" id="gh" href="#" target="_blank" rel="noopener" aria-label="Source code on GitHub" title="Source code on GitHub"><svg class="i" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0C17.3 4.8 18.3 5.1 18.3 5.1c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg></a>
+    </header>
+    <main class="content" id="view"><div class="loading">Loading the forecast…</div></main>
+    <footer class="foot" id="foot"></footer>
+  </div>
+</div>
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

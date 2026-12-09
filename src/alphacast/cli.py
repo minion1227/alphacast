@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -130,6 +131,15 @@ def snapshot() -> None:
 
 
 @app.command()
+def build_site(out: Path = typer.Option(Path("_site"), help="Output folder.")) -> None:
+    """Export the web dashboard as a static site (for GitHub Pages)."""
+    from alphacast.web.site import build_site as build
+
+    path = build(out)
+    console.print(f"site: {sum(1 for _ in path.iterdir())} files -> {path}  (preview: python -m http.server -d {path})")
+
+
+@app.command()
 def ask(question: str) -> None:
     """Ask the RAG market analyst a question."""
     from alphacast.llm import rag
@@ -162,7 +172,7 @@ def pipeline(fast: bool = typer.Option(False)) -> None:
 
 @app.command()
 def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
-    """Run the FastAPI forecast service."""
+    """Run the FastAPI forecast service and the web dashboard (http://localhost:8000/)."""
     import uvicorn
 
     uvicorn.run("alphacast.api.main:app", host=host, port=port)

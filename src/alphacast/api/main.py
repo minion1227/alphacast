@@ -1,5 +1,8 @@
 """FastAPI service exposing forecasts, history, model metrics and the RAG analyst.
 
+It also serves the web dashboard at ``/`` (redirects to ``/ui/``): the same front end as the static
+site, with live data and the RAG analyst behind it.
+
 Forecasts are produced by the daily batch pipeline (Airflow / K8s CronJob) and
 read here from the artifact store; responses are cached in Redis when
 ``REDIS_URL`` is set (in-process TTL cache otherwise).
@@ -13,6 +16,8 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from alphacast import __version__
@@ -153,3 +158,36 @@ def ask(q: Question) -> dict:
         return rag.answer(get_settings(), q.question, q.k)
     except FileNotFoundError as exc:
         raise HTTPException(503, "vector index missing - run `alphacast index-knowledge`") from exc
+
+
+# ------------------------------------------------------------------ web dashboard
+@app.get("/", include_in_schema=False)
+def home() -> RedirectResponse:
+    return RedirectResponse("/ui/")
+
+
+@app.get("/ui/data.json", include_in_schema=False)
+def ui_data() -> dict:
+    if (hit := cache.get("ui:data")) is not None:
+        return hit
+    from alphacast.web import bundle
+
+    out = bundle.build(get_settings(), live=True)
+    cache.set("ui:data", out)
+    return out
+
+
+@app.get("/ui/knowledge.json", include_in_schema=False)
+def ui_knowledge() -> list[dict]:
+    from alphacast.web import bundle
+
+    return bundle.knowledge(get_settings())
+
+
+def _mount_ui() -> None:
+    from alphacast.web.site import STATIC
+
+    app.mount("/ui", StaticFiles(directory=STATIC, html=True), name="ui")  # after the routes above, so they win
+
+
+_mount_ui()

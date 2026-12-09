@@ -17,3 +17,6 @@ airflow/
 spark-warehouse/
 metastore_db/
 derby.log
+
+# static-site export (alphacast build-site)
+/_site/

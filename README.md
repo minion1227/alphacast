@@ -4,14 +4,15 @@
 state, evaluated with leakage-free walk-forward backtests, and served through an API, a dashboard and an
 LLM analyst.**
 
-**Live dashboard: [alphacast.streamlit.app](https://alphacast.streamlit.app/)** (Streamlit Community Cloud)
+**Live dashboard: [minion1227.github.io/alphacast](https://minion1227.github.io/alphacast/)** (GitHub Pages; light and dark mode follow
+your system setting). A Streamlit version also runs at [alphacast.streamlit.app](https://alphacast.streamlit.app/).
 
-[![alphacast dashboard: 7-day outlook](docs/img/dashboard.png)](https://alphacast.streamlit.app/)
+[![alphacast dashboard: 7-day outlook](docs/img/dashboard.png)](https://minion1227.github.io/alphacast/)
 
 <details>
-<summary>More of the dashboard: model accuracy page</summary>
+<summary>More of the dashboard: model accuracy page (light mode)</summary>
 
-[![alphacast dashboard: model accuracy](docs/img/dashboard_accuracy.png)](https://alphacast.streamlit.app/accuracy)
+[![alphacast dashboard: model accuracy](docs/img/dashboard_accuracy.png)](https://minion1227.github.io/alphacast/#/accuracy)
 
 </details>
 
@@ -276,19 +277,23 @@ alphacast pipeline --fast     # skip the deep-learning learners and Chronos
 alphacast train-prob          # distribution forecasts only (first run ~45 min on CPU, then cached)
 
 # 3. explore
-alphacast serve               # http://localhost:8000/docs
-streamlit run dashboard/app.py
+alphacast serve               # dashboard at http://localhost:8000/, API docs at /docs
+alphacast build-site          # the same dashboard as a static site in _site/
+streamlit run dashboard/app.py  # the Streamlit version
 open reports/index.html
 alphacast ask "Which model performs best at the 7-day horizon?"
 ```
 
-The [live dashboard](https://alphacast.streamlit.app/) runs `dashboard/app.py` on Streamlit Community Cloud
-from a fresh clone, installed from `requirements.txt`. With no local run there, it reads the committed
-`snapshot/` folder (about 5 MB of model outputs). To publish a new forecast:
+The [live dashboard](https://minion1227.github.io/alphacast/) is a hand-built HTML/CSS/JS front end (`src/alphacast/web/`) over one JSON
+data bundle. `alphacast serve` serves it with live data and the RAG analyst behind it; `alphacast build-site`
+exports it as a static site, which the `pages` workflow publishes to GitHub Pages on every push to `main`
+(there the analyst searches the knowledge base in the browser). The Streamlit version (`dashboard/app.py`)
+runs on Streamlit Community Cloud. Both read the committed `snapshot/` folder (about 5 MB of model outputs)
+when there is no local run. To publish a new forecast:
 
 ```bash
 alphacast pipeline && alphacast snapshot
-git add snapshot && git commit -m "snapshot: refresh" && git push   # the app redeploys on push
+git add snapshot && git commit -m "snapshot: refresh" && git push   # both dashboards redeploy on push
 ```
 
 Full stack with PostgreSQL, MongoDB and Redis:
@@ -297,7 +302,7 @@ Full stack with PostgreSQL, MongoDB and Redis:
 cp .env.example .env
 docker compose up -d postgres mongo redis
 docker compose --profile job run --rm pipeline
-docker compose up -d api dashboard          # :8000 API, :8501 dashboard
+docker compose up -d api dashboard          # :8000 API + web dashboard, :8501 Streamlit dashboard
 docker compose --profile airflow up -d      # :8080 Airflow
 ```
 
@@ -316,6 +321,7 @@ Any other subnet: `NETUID=19 alphacast pipeline`.
 | GET | `/selling-backtest` | miner sell-timing results |
 | GET | `/regimes` | protocol regime catalogue |
 | POST | `/ask` | RAG analyst answer and sources |
+| GET | `/` | the web dashboard (redirects to `/ui/`; its data is `/ui/data.json`) |
 
 ## Repository layout
 
@@ -328,6 +334,7 @@ src/alphacast/
   storage/     SQL warehouse (SQLite/PostgreSQL/MySQL), MongoDB bronze, S3, Snowflake/BigQuery/BI exports
   llm/         RAG analyst + retrieval evaluation
   api/         FastAPI service
+  web/         web dashboard: data bundle, static-site export, HTML/CSS/JS front end with SVG charts
   viz/         Plotly charts + static HTML report
 sql/views.sql          analytical views (window functions)
 dags/                  Airflow DAG
@@ -335,7 +342,7 @@ databricks/            Databricks notebook + job definition
 k8s/                   EKS-ready CronJob + Deployment
 r/                     R forecast-package benchmark
 notebooks/             EDA and model review (executed)
-dashboard/             Streamlit app
+dashboard/             Streamlit version of the dashboard
 knowledge/             RAG corpus + labelled QA set
 tests/                 unit + end-to-end tests (synthetic fixtures, no network)
 ```
