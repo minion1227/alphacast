@@ -4,6 +4,8 @@
 state, evaluated with leakage-free walk-forward backtests, and served through an API, a dashboard and an
 LLM analyst.**
 
+**Live dashboard: [alphacast.streamlit.app](https://alphacast.streamlit.app/)** (Streamlit Community Cloud)
+
 > Research project. Crypto returns are close to unpredictable; nothing here is financial advice.
 > The point is to measure honestly how much signal there is and to quantify the uncertainty.
 
@@ -269,6 +271,15 @@ alphacast serve               # http://localhost:8000/docs
 streamlit run dashboard/app.py
 open reports/index.html
 alphacast ask "Which model performs best at the 7-day horizon?"
+```
+
+The [live dashboard](https://alphacast.streamlit.app/) runs `dashboard/app.py` on Streamlit Community Cloud
+from a fresh clone, installed from `requirements.txt`. With no local run there, it reads the committed
+`snapshot/` folder (about 5 MB of model outputs). To publish a new forecast:
+
+```bash
+alphacast pipeline && alphacast snapshot
+git add snapshot && git commit -m "snapshot: refresh" && git push   # the app redeploys on push
 ```
 
 Full stack with PostgreSQL, MongoDB and Redis:
