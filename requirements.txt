@@ -1,0 +1,3 @@
+# Streamlit Community Cloud installs from this file (entrypoint: dashboard/app.py).
+# The dashboard reads the committed snapshot/ folder; no pipeline run is needed.
+-e .[dashboard,llm]

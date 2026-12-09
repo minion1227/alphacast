@@ -1,0 +1,89 @@
+{
+  "asof_date": "2026-12-08",
+  "n_days": 664,
+  "n_features": 49,
+  "learners": [
+    "random_walk",
+    "drift",
+    "arma",
+    "ridge",
+    "random_forest",
+    "xgboost",
+    "logit_direction",
+    "xgb_direction",
+    "lstm_torch",
+    "gru_keras"
+  ],
+  "horizons": [
+    1,
+    3,
+    7
+  ],
+  "forecasts": [
+    {
+      "asof_date": "2026-12-08 00:00:00+00:00",
+      "target_date": "2026-12-09 00:00:00+00:00",
+      "horizon": 1,
+      "last_close": 0.004289148900043411,
+      "pred_log_return": -5.9533918638628404e-05,
+      "pred_price": 0.004288893557802604,
+      "lo80": 0.0039917209127644055,
+      "hi80": 0.004608189889062604,
+      "lo95": 0.0036134913510564954,
+      "hi95": 0.0050905360392747455,
+      "prob_up": 0.44166666666666665,
+      "prob_up_classifiers": 0.46311975865461164,
+      "garch_sigma": 0.040446329878071674,
+      "stack_weights": "{\"drift\": 0.0, \"arma\": 0.0, \"ridge\": 0.09890746426366458, \"random_forest\": 0.0, \"xgboost\": 0.0, \"lstm_torch\": 0.021132028129887043, \"gru_keras\": 0.0}"
+    },
+    {
+      "asof_date": "2026-12-08 00:00:00+00:00",
+      "target_date": "2026-12-11 00:00:00+00:00",
+      "horizon": 3,
+      "last_close": 0.004289148900043411,
+      "pred_log_return": 0.00027830367101250715,
+      "pred_price": 0.004290342752046804,
+      "lo80": 0.003677908968356844,
+      "hi80": 0.005004757074850643,
+      "lo95": 0.0031641043282394786,
+      "hi95": 0.00581745701801252,
+      "prob_up": 0.4583333333333333,
+      "prob_up_classifiers": 0.41605332562698,
+      "garch_sigma": 0.08488809655202845,
+      "stack_weights": "{\"drift\": 0.0, \"arma\": 0.0, \"ridge\": 0.03306350653309661, \"random_forest\": 0.0, \"xgboost\": 0.0, \"lstm_torch\": 0.0, \"gru_keras\": 0.0}"
+    },
+    {
+      "asof_date": "2026-12-08 00:00:00+00:00",
+      "target_date": "2026-12-15 00:00:00+00:00",
+      "horizon": 7,
+      "last_close": 0.004289148900043411,
+      "pred_log_return": 0.0,
+      "pred_price": 0.004289148900043411,
+      "lo80": 0.0031304969988008025,
+      "hi80": 0.005876638212332052,
+      "lo95": 0.002542455979652905,
+      "hi95": 0.007235837487048694,
+      "prob_up": 0.4583333333333333,
+      "prob_up_classifiers": 0.24744019034765133,
+      "garch_sigma": 0.16594952288302733,
+      "stack_weights": "{\"drift\": 0.0, \"arma\": 0.0, \"ridge\": 0.0, \"random_forest\": 0.0, \"xgboost\": 0.0, \"lstm_torch\": 0.0, \"gru_keras\": 0.0}"
+    }
+  ],
+  "coverage": [
+    {
+      "horizon": 1,
+      "coverage80": 0.7535545023696683,
+      "coverage95": 0.9502369668246445
+    },
+    {
+      "horizon": 3,
+      "coverage80": 0.7631578947368421,
+      "coverage95": 0.9545454545454546
+    },
+    {
+      "horizon": 7,
+      "coverage80": 0.7609756097560976,
+      "coverage95": 0.8975609756097561
+    }
+  ]
+}

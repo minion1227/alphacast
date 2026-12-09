@@ -121,6 +121,15 @@ def index_knowledge() -> None:
 
 
 @app.command()
+def snapshot() -> None:
+    """Copy the dashboard's inputs into snapshot/ (committed, read by hosted dashboards)."""
+    from alphacast.storage import snapshot as snap
+
+    files = snap.write_snapshot(get_settings())
+    console.print(f"snapshot: {len(files)} items -> {snap.SNAPSHOT_DIR}")
+
+
+@app.command()
 def ask(question: str) -> None:
     """Ask the RAG market analyst a question."""
     from alphacast.llm import rag

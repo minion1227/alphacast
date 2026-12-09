@@ -1,0 +1,24 @@
+{
+  "horizon": 7,
+  "daily_alpha": 500.0,
+  "max_hold_days": 14,
+  "period": [
+    "2025-09-11",
+    "2026-12-01"
+  ],
+  "days": 447,
+  "tao_received": {
+    "sell_daily": 1200.890348373667,
+    "sell_weekly": 1196.565279603529,
+    "hold_until_end": 896.347339291223,
+    "model_guided": 1189.0100208726803,
+    "oracle_upper_bound": 1302.5362953503393
+  },
+  "vs_sell_daily_pct": {
+    "sell_daily": 0.0,
+    "sell_weekly": -0.36015517786409657,
+    "hold_until_end": -25.359768233201162,
+    "model_guided": -0.9892932786974118,
+    "oracle_upper_bound": 8.464215497637117
+  }
+}

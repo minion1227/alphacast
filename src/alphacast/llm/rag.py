@@ -57,11 +57,14 @@ class LocalLSAEmbeddings(Embeddings):
 
 
 def _embeddings(settings: Settings, texts: list[str] | None = None) -> Embeddings:
-    if settings.openai_api_key:
+    path = settings.artifacts_dir / "vector_index" / "lsa.joblib"
+    # querying must use the embedder the index was built with: an LSA index stays LSA even if a key appears later
+    if settings.openai_api_key and (texts is not None or not path.exists()):
         from langchain_openai import OpenAIEmbeddings
 
+        if texts is not None:
+            path.unlink(missing_ok=True)  # a stale LSA model would otherwise be used to query this index
         return OpenAIEmbeddings(model=settings.openai_embedding_model, api_key=settings.openai_api_key)
-    path = settings.artifacts_dir / "vector_index" / "lsa.joblib"
     if texts is not None:
         emb = LocalLSAEmbeddings().fit(texts)
         path.parent.mkdir(parents=True, exist_ok=True)

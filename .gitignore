@@ -12,7 +12,7 @@ build/
 # data & run outputs (reproducible with `alphacast pipeline`)
 data/*
 !data/sample/
-artifacts/
+/artifacts/
 airflow/
 spark-warehouse/
 metastore_db/

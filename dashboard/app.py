@@ -8,10 +8,12 @@ import pandas as pd
 import streamlit as st
 
 from alphacast.config import get_settings, load_regimes
+from alphacast.storage import snapshot
 from alphacast.viz import charts
 
 st.set_page_config(page_title="alphacast", layout="wide")
-s = get_settings()
+# a local pipeline run if there is one, else the committed snapshot (hosted deploys run from a fresh clone)
+s, from_snapshot = snapshot.resolve(get_settings())
 a, p = s.artifacts_dir, s.processed_dir
 ARTIFACTS = ["model_metrics", "forecasts", "feature_importance", "oof_predictions",
              "prob_forecast", "prob_metrics", "prob_calibration"]
@@ -37,6 +39,9 @@ daily = d["daily"]
 st.title(f"Bittensor SN{s.netuid} alpha price forecaster")
 st.caption("On-chain pool data · distribution forecasts (GARCH, quantile ML, Chronos-3) + stacked point models · "
            "not financial advice")
+if from_snapshot:
+    st.info(f"Showing the published snapshot (data to {daily['date'].max():%Y-%m-%d}). "
+            "Run `alphacast pipeline` then `alphacast snapshot` to refresh it.")
 
 tab_fc, tab_4h, tab_hist, tab_models, tab_bt, tab_ask = st.tabs(
     ["Forecast", "4-hour outlook", "History", "Models", "Backtest", "Ask the analyst"])
