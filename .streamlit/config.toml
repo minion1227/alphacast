@@ -11,6 +11,10 @@ linkColor = "#6aabf1"
 showWidgetBorder = true
 baseRadius = "medium"
 
+[theme.sidebar]
+backgroundColor = "#121212"
+secondaryBackgroundColor = "#1f1f1f"
+
 [client]
 toolbarMode = "viewer"
 

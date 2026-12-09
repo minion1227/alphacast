@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from html import escape
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -14,7 +15,8 @@ from alphacast.storage import snapshot
 from alphacast.viz import charts
 from alphacast.viz.charts import PROB_LABELS
 
-st.set_page_config(page_title="alphacast · SN61 alpha outlook", page_icon=":material/insights:", layout="wide")
+st.set_page_config(page_title="alphacast · SN61 alpha outlook", page_icon=":material/insights:", layout="wide",
+                   initial_sidebar_state="expanded")
 charts.use_theme("dark")
 T = charts.theme()
 # a local pipeline run if there is one, else the committed snapshot (hosted deploys run from a fresh clone)
@@ -72,12 +74,20 @@ st.html(f"""<style>
 .ac-sec-sub {{ color: var(--ac-text2); font-size: .92rem; margin: 0 0 .6rem; }}
 .ac-src {{ display: inline-block; font-size: .74rem; color: var(--ac-blue); border: 1px solid rgba(51,140,237,.4);
           border-radius: 999px; padding: .02rem .55rem; margin-bottom: .35rem; }}
-.ac-foot {{ color: var(--ac-text2); font-size: .82rem; border-top: 1px solid var(--ac-border); margin-top: 2.5rem; padding-top: 1rem; }}
-.ac-foot a {{ color: var(--ac-text2); }}
 [class*="st-key-card"] {{ background: var(--ac-card); border-radius: 14px; border-color: var(--ac-border) !important; }}
-.stTabs [data-baseweb="tab-list"] {{ gap: .4rem; border-bottom: 1px solid var(--ac-border); }}
-.stTabs [data-baseweb="tab"] {{ padding: .55rem .9rem; border-radius: 10px 10px 0 0; }}
-.stTabs [data-baseweb="tab"] p {{ font-size: .98rem; }}
+[data-testid="stSidebar"] {{ border-right: 1px solid var(--ac-border); }}
+[data-testid="stSidebarNav"] a {{ border-radius: 8px; }}
+.ac-side {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 12px; padding: 14px 16px;
+           margin-top: .4rem; font-variant-numeric: tabular-nums; }}
+.ac-side .lbl {{ color: var(--ac-text2); font-size: .8rem; }}
+.ac-side .v {{ color: var(--ac-text); font-size: 1.5rem; font-weight: 650; margin: .1rem 0; }}
+.ac-side .s {{ color: var(--ac-text2); font-size: .76rem; margin-bottom: .5rem; }}
+.ac-side .row {{ display: flex; justify-content: space-between; gap: .5rem; padding: .38rem 0; font-size: .84rem;
+                border-top: 1px solid rgba(255,255,255,.06); color: var(--ac-text2); }}
+.ac-side .row b {{ color: var(--ac-text); font-weight: 600; white-space: nowrap; }}
+.ac-side-links {{ font-size: .84rem; margin: .9rem 0 .3rem; color: var(--ac-text2); }}
+.ac-side-links a {{ color: var(--ac-blue); text-decoration: none; }}
+.ac-side-note {{ font-size: .76rem; color: var(--ac-text2); }}
 @media (max-width: 900px) {{ .ac-day {{ grid-template-columns: 100px 95px 80px 1fr; }} .ac-day > :nth-child(5), .ac-day > :last-child {{ display: none; }} }}
 </style>""")
 
@@ -213,25 +223,23 @@ pfc, pm, pc = d["prob_forecast"], d["prob_metrics"], d["prob_calibration"]
 f1 = pfc[pfc["freq"] == "1d"].sort_values("horizon") if pfc is not None else None
 asof = pd.Timestamp(f1["asof"].iloc[0]) if f1 is not None else pd.Timestamp(daily["date"].max())
 n_oos = int(pm.loc[(pm["model"] == "combo_crps") & (pm["freq"] == "1d"), "n"].max()) if pm is not None else None
+CHIPS = [f"Data to <b>{asof:%d %b %Y}, {asof:%H:%M} UTC</b>", "7 models combined",
+         *([f"Backtested on <b>{n_oos}</b> out-of-sample days"] if n_oos else []), "Not financial advice"]
 
-chips = [f"Data to <b>{asof:%d %b %Y}, {asof:%H:%M} UTC</b>", "7 models combined"]
-if n_oos:
-    chips.append(f"Backtested on <b>{n_oos}</b> out-of-sample days")
-chips.append("Not financial advice")
-st.markdown(
-    f'<div class="ac-hero"><div class="ac-eyebrow">Bittensor · Subnet {s.netuid} (RedTeam) · dTAO alpha token</div>'
-    f'<h1>SN{s.netuid} alpha price outlook</h1>'
-    '<p class="ac-sub">Where the alpha price is likely to be over the next week, shown as ranges rather than a single '
-    'guess. Built from on-chain pool data and tested day by day without look-ahead.</p>'
-    f'<div class="ac-chips">{"".join(f"<span class=ac-chip>{c}</span>" for c in chips)}</div></div>',
-    unsafe_allow_html=True)
 
-tab_fc, tab_4h, tab_hist, tab_models, tab_bt, tab_ask = st.tabs([
-    ":material/insights: 7-day outlook", ":material/schedule: Next 24 hours", ":material/show_chart: Market history",
-    ":material/verified: Model accuracy", ":material/savings: Miner strategy", ":material/forum: Ask the analyst"])
+
+def header(title: str, sub: str, chips: list[str] | None = None) -> None:
+    chip_html = f'<div class="ac-chips">{"".join(f"<span class=ac-chip>{c}</span>" for c in chips)}</div>' if chips else ""
+    st.markdown(
+        f'<div class="ac-hero"><div class="ac-eyebrow">Bittensor · Subnet {s.netuid} (RedTeam) · dTAO alpha token</div>'
+        f'<h1>{title}</h1><p class="ac-sub">{sub}</p>{chip_html}</div>', unsafe_allow_html=True)
+
 
 # ------------------------------------------------------------------ 7-day outlook
-with tab_fc:
+def page_outlook() -> None:
+    header("7-day outlook",
+           "Where the SN61 alpha price is likely to be over the next week, shown as ranges rather than a "
+           "single guess. Built from on-chain pool data and tested day by day without look-ahead.", CHIPS)
     if f1 is None:
         st.warning("No forecast yet. Run `alphacast train-prob` first.")
     else:
@@ -297,7 +305,9 @@ with tab_fc:
                 show(charts.stack_weights(fc))
 
 # ------------------------------------------------------------------ next 24 hours
-with tab_4h:
+def page_intraday() -> None:
+    header("Next 24 hours",
+           "A short-range outlook built on 4-hour on-chain bars.")
     f4 = pfc[pfc["freq"] == "4h"].sort_values("horizon") if pfc is not None else None
     if f4 is None or f4.empty:
         st.info("No intraday forecast yet. Run `alphacast train-prob --intraday`.")
@@ -327,7 +337,9 @@ with tab_4h:
                 show(charts.crps_skill(pm, "4h", title=None))
 
 # ------------------------------------------------------------------ market history
-with tab_hist:
+def page_history() -> None:
+    header("Market history",
+           "Price, staking flows and emission rank, with the protocol changes that shaped them.")
     spans = {"3 months": 90, "6 months": 182, "1 year": 365, "All": None}
     pick = st.segmented_control("Period", list(spans), default="6 months", key="hist_span",
                                 label_visibility="collapsed") or "6 months"
@@ -361,7 +373,9 @@ with tab_hist:
                            icon=":material/download:")
 
 # ------------------------------------------------------------------ model accuracy
-with tab_models:
+def page_accuracy() -> None:
+    header("Model accuracy",
+           "How every model scored out of sample, and how the headline forecast is put together.")
     if pm is not None:
         st.markdown(
             '<div class="ac-callout"><div class="k">How the forecasts are scored</div>'
@@ -417,7 +431,9 @@ with tab_models:
 # ------------------------------------------------------------------ miner strategy
 NAMES = {"sell_daily": "Sell every day", "sell_weekly": "Sell once a week", "hold_until_end": "Hold until the end",
          "model_guided": "Sell when the model says", "oracle_upper_bound": "Perfect hindsight (upper bound)"}
-with tab_bt:
+def page_miner() -> None:
+    header("Miner strategy",
+           "What the backtest says about when to sell mined alpha.")
     sb = d["selling"]
     if not sb:
         st.info("Run `alphacast backtest-selling`.")
@@ -456,12 +472,12 @@ EXAMPLES = ["What happened to the alpha price in September 2026 and why?",
             "Which model performs best at the 7-day horizon?",
             "How did the emission gate affect SN61?",
             "Should a miner sell daily or hold?"]
-with tab_ask:
-    st.markdown(
-        '<div class="ac-callout"><div class="k">Ask the analyst</div>'
-        '<p>Ask a question about SN61\'s market history, protocol changes or the models. Answers come from '
-        'weekly market notes, the model report and the methodology, with sources.</p></div>',
-        unsafe_allow_html=True)
+
+
+def page_analyst() -> None:
+    header("Ask the analyst",
+           "Questions about SN61's market history, protocol changes or the models, answered from weekly "
+           "market notes, the model report and the methodology, with sources.")
     if "chat" not in st.session_state:
         st.session_state.chat = []
     picked = st.pills("Try one of these", EXAMPLES, key="ask_example")
@@ -474,7 +490,7 @@ with tab_ask:
 
         with st.spinner("Searching the knowledge base..."):
             st.session_state.chat.append({"q": q, "res": rag.answer(s, q)})
-    for ti, turn in reversed(list(enumerate(st.session_state.chat))):
+    for ti, turn in enumerate(st.session_state.chat):
         with st.chat_message("user"):
             st.markdown(escape(turn["q"]))
         with st.chat_message("assistant"):
@@ -493,8 +509,32 @@ with tab_ask:
                             passage(psg, f"card-psg-{ti}-{i}")
                 st.caption("Quoted passages. Set OPENAI_API_KEY in the app secrets for written answers.")
 
-st.markdown(
-    f'<div class="ac-foot">alphacast · research project, not financial advice · '
-    f'<a href="{REPO}" target="_blank">source code on GitHub</a> · '
-    f'<a href="{REPO}/blob/main/knowledge/methodology.md" target="_blank">methodology</a></div>',
-    unsafe_allow_html=True)
+# ------------------------------------------------------------------ navigation + sidebar
+ASSETS = Path(__file__).parent / "assets"
+st.logo(str(ASSETS / "logo.svg"), size="large", link=REPO, icon_image=str(ASSETS / "icon.svg"))
+nav = st.navigation({
+    "Forecast": [st.Page(page_outlook, title="7-day outlook", icon=":material/insights:", default=True),
+                 st.Page(page_intraday, title="Next 24 hours", icon=":material/schedule:", url_path="next-24h")],
+    "Research": [st.Page(page_history, title="Market history", icon=":material/show_chart:", url_path="history"),
+                 st.Page(page_accuracy, title="Model accuracy", icon=":material/verified:", url_path="accuracy"),
+                 st.Page(page_miner, title="Miner strategy", icon=":material/savings:", url_path="miner")],
+    "Assistant": [st.Page(page_analyst, title="Ask the analyst", icon=":material/forum:", url_path="analyst")],
+}, position="sidebar")
+
+with st.sidebar:
+    rows = ""
+    if f1 is not None:
+        c0, r7 = float(f1["last_close"].iloc[0]), f1.iloc[-1]
+        rows = (f'<div class="row"><span>In 7 days</span>'
+                f'<b>{tau(r7.median_price)} {pill(chg(r7.median_price, c0))}</b></div>'
+                f'<div class="row"><span>80% range</span><b>{r7.q100:.5f} – {r7.q900:.5f}</b></div>'
+                f'<div class="row"><span>Chance up</span><b>{r7.prob_up:.0%}</b></div>')
+    last = float(f1["last_close"].iloc[0]) if f1 is not None else float(daily["close"].iloc[-1])
+    st.markdown(
+        f'<div class="ac-side"><div class="lbl">SN{s.netuid} alpha price</div><div class="v">{tau(last)}</div>'
+        f'<div class="s">Data to {asof:%d %b %Y}, {asof:%H:%M} UTC</div>{rows}</div>'
+        f'<div class="ac-side-links"><a href="{REPO}" target="_blank">Source code</a> · '
+        f'<a href="{REPO}/blob/main/knowledge/methodology.md" target="_blank">Methodology</a></div>'
+        '<div class="ac-side-note">Research project. Not financial advice.</div>', unsafe_allow_html=True)
+
+nav.run()

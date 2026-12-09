@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="36" viewBox="0 0 190 36">
+  <path d="M5 18 L33 3 L33 33 Z" fill="#338ced" fill-opacity="0.28"/>
+  <path d="M5 18 L33 8 L33 28 Z" fill="#338ced" fill-opacity="0.55"/>
+  <path d="M5 18 L33 13 L33 23 Z" fill="#338ced"/>
+  <circle cx="5" cy="18" r="4" fill="#e76624"/>
+  <text x="44" y="25" font-family="Source Sans Pro, Segoe UI, system-ui, -apple-system, sans-serif" font-size="22"
+        font-weight="700" fill="#efefef" letter-spacing="0.3">alphacast</text>
+</svg>
