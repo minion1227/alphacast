@@ -1,0 +1,45 @@
+# Labelled retrieval-evaluation set for the RAG analyst.
+# `expected` lists source-id prefixes that contain the answer.
+items:
+  - question: "What does the RedTeam subnet do?"
+    expected: ["subnet61_redteam"]
+  - question: "How are miner submissions scored and what stops copying?"
+    expected: ["subnet61_redteam"]
+  - question: "How is the alpha spot price computed after the swap v3 upgrade?"
+    expected: ["dtao_pool_mechanics"]
+  - question: "What happens to the pool when someone unstakes alpha?"
+    expected: ["dtao_pool_mechanics"]
+  - question: "What is net TAO flow and how is it measured?"
+    expected: ["dtao_pool_mechanics", "methodology"]
+  - question: "How does the emission gate with the 32nd ranked subnet work?"
+    expected: ["regime:emission_gate", "dtao_pool_mechanics"]
+  - question: "When did the first TAO halving happen?"
+    expected: ["regime:first_halving"]
+  - question: "When did Taoflow flow-based emissions start?"
+    expected: ["regime:taoflow"]
+  - question: "When did dynamic TAO launch?"
+    expected: ["regime:dtao_launch", "dtao_pool_mechanics"]
+  - question: "Which benchmark must every model beat?"
+    expected: ["methodology"]
+  - question: "How are prediction intervals computed?"
+    expected: ["methodology"]
+  - question: "How does walk-forward validation avoid look-ahead leakage?"
+    expected: ["methodology"]
+  - question: "How does the stacking meta-model combine base models?"
+    expected: ["methodology"]
+  - question: "What is the latest 7 day forecast and its interval?"
+    expected: ["model_report"]
+  - question: "Which model performed best at the 1 day horizon?"
+    expected: ["model_report"]
+  - question: "What happened to the price in the week of 2026-09-14?"
+    expected: ["weekly_note:2026-09-14", "weekly_note:2026-09-07"]
+  - question: "How did the alpha price move in the week of 2025-10-06?"
+    expected: ["weekly_note:2025-10-06", "weekly_note:2025-09-29"]
+  - question: "Did the subnet receive zero TAO emission in April 2026?"
+    expected: ["weekly_note:2026-04"]
+  - question: "Why does the project not use the AlphaSqrtPrice storage for the price?"
+    expected: ["dtao_pool_mechanics"]
+  - question: "Which models produce the headline price range forecast and how is it scored?"
+    expected: ["methodology"]
+  - question: "Why did Chronos look almost perfect in the first backtest?"
+    expected: ["methodology"]

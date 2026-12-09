@@ -1,0 +1,25 @@
+{
+  "name": "alphacast-daily-features",
+  "schedule": {
+    "quartz_cron_expression": "0 30 0 * * ?",
+    "timezone_id": "UTC"
+  },
+  "tasks": [
+    {
+      "task_key": "spark_features",
+      "notebook_task": {
+        "notebook_path": "/Repos/alphacast/databricks/feature_job",
+        "base_parameters": {
+          "source_table": "alphacast.silver_daily",
+          "target_table": "alphacast.gold_features_spark"
+        }
+      },
+      "new_cluster": {
+        "spark_version": "15.4.x-scala2.12",
+        "node_type_id": "i3.xlarge",
+        "num_workers": 1
+      },
+      "libraries": [{ "whl": "/Volumes/alphacast/libs/alphacast-0.1.0-py3-none-any.whl" }]
+    }
+  ]
+}

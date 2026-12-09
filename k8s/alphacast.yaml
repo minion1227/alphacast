@@ -1,0 +1,113 @@
+# Kubernetes deployment (e.g. AWS EKS). Image pushed to ECR; artifacts shared via S3.
+#   kubectl apply -f k8s/alphacast.yaml
+# Secrets (create first):
+#   kubectl -n alphacast create secret generic alphacast-secrets \
+#     --from-literal=DATABASE_URL=postgresql+psycopg://... \
+#     --from-literal=OPENAI_API_KEY=... --from-literal=REDIS_URL=redis://...
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alphacast
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alphacast-config
+  namespace: alphacast
+data:
+  NETUID: "61"
+  S3_BUCKET: "alphacast-artifacts"
+  S3_PREFIX: "sn61"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: alphacast-data
+  namespace: alphacast
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Daily batch: ingest -> build -> train -> backtest -> report -> index (00:15 UTC)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alphacast-pipeline
+  namespace: alphacast
+spec:
+  schedule: "15 0 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: pipeline
+              image: <account>.dkr.ecr.<region>.amazonaws.com/alphacast:latest
+              command: ["sh", "-c", "alphacast pipeline && alphacast export s3"]
+              envFrom:
+                - configMapRef: { name: alphacast-config }
+                - secretRef: { name: alphacast-secrets }
+              resources:
+                requests: { cpu: "2", memory: 4Gi }
+                limits: { cpu: "4", memory: 8Gi }
+              volumeMounts:
+                - { name: data, mountPath: /app/data, subPath: data }
+                - { name: data, mountPath: /app/artifacts, subPath: artifacts }
+          volumes:
+            - name: data
+              persistentVolumeClaim: { claimName: alphacast-data }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alphacast-api
+  namespace: alphacast
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: alphacast-api }
+  template:
+    metadata:
+      labels: { app: alphacast-api }
+    spec:
+      initContainers:
+        # pull the latest artifacts produced by the CronJob from S3
+        - name: sync-artifacts
+          image: amazon/aws-cli:2.17.0
+          command: ["sh", "-c", "aws s3 sync s3://$(S3_BUCKET)/$(S3_PREFIX)/artifacts /app/artifacts"]
+          envFrom: [{ configMapRef: { name: alphacast-config } }]
+          volumeMounts: [{ name: artifacts, mountPath: /app/artifacts }]
+      containers:
+        - name: api
+          image: <account>.dkr.ecr.<region>.amazonaws.com/alphacast:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: alphacast-config }
+            - secretRef: { name: alphacast-secrets }
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts: [{ name: artifacts, mountPath: /app/artifacts }]
+      volumes:
+        - name: artifacts
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alphacast-api
+  namespace: alphacast
+spec:
+  selector: { app: alphacast-api }
+  ports: [{ port: 80, targetPort: 8000 }]

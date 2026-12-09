@@ -1,0 +1,55 @@
+# Protocol events that change how subnet alpha is emitted or priced.
+# Used as regime features and as chart annotations, and indexed by the RAG analyst.
+# `approximate: true` means no exact activation block/day was found in public sources.
+regimes:
+  - key: dtao_launch
+    short: "dTAO launch"
+    date: "2025-02-13"
+    title: "Dynamic TAO (dTAO) launch"
+    approximate: false
+    description: >
+      Each subnet gets its own alpha token traded against TAO in an on-chain
+      constant-product pool. Subnet emission shares were driven by alpha prices.
+    source: https://docs.learnbittensor.org/learn/emissions
+
+  - key: taoflow
+    short: "Taoflow"
+    date: "2025-11-01"
+    title: "Taoflow: flow-based emissions"
+    approximate: true
+    description: >
+      Emission shares switched from price-based to net TAO staking flows
+      (EMA-smoothed). Subnets with sustained net outflows could receive ~0% emission.
+    source: https://www.kucoin.com/news/flash/bittensor-launches-taoflow-restructures-emission-model-around-real-time-staking-flows
+
+  - key: first_halving
+    short: "Halving"
+    date: "2025-12-14"
+    title: "First TAO halving"
+    approximate: true
+    description: >
+      Block emission halved (~7.2K to ~3.6K TAO/day, now 0.5 TAO per block),
+      halving the TAO injected into every subnet pool.
+    source: https://www.bankless.com/read/is-bittensors-halving-bullish
+
+  - key: price_based_shares
+    short: "Price-based shares"
+    date: "2026-06-23"
+    title: "Price-based emission shares + miner-burn scaling"
+    approximate: false
+    description: >
+      Flow-based shares were replaced by moving-price-based shares scaled by
+      (1 - minerBurned).
+    source: https://taostats.io/docs/concepts/how-emission-works/tao-emission
+
+  - key: emission_gate
+    short: "Emission gate"
+    date: "2026-07-27"
+    block: 8714269
+    title: "Emission gate (spec 440)"
+    approximate: false
+    description: >
+      The price-based share s_i feeds a gate g(s) = s^h / (s^h + theta^h) with h=3,
+      where theta is the share of the 32nd-ranked subnet. Subnets below the bar
+      have their emission strongly suppressed; final e_i = s_i g(s_i) / sum_j s_j g(s_j).
+    source: https://taostats.io/docs/concepts/protocol-changes/emission-gate

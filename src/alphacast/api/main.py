@@ -1,0 +1,155 @@
+"""FastAPI service exposing forecasts, history, model metrics and the RAG analyst.
+
+Forecasts are produced by the daily batch pipeline (Airflow / K8s CronJob) and
+read here from the artifact store; responses are cached in Redis when
+``REDIS_URL`` is set (in-process TTL cache otherwise).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel
+
+from alphacast import __version__
+from alphacast.config import get_settings, load_regimes
+
+app = FastAPI(title="alphacast", version=__version__,
+              description="Bittensor subnet alpha price forecasts (stacked ensemble).")
+
+
+class _Cache:
+    def __init__(self, url: str | None, ttl: int = 300):
+        self.ttl, self.mem = ttl, {}
+        self.r = None
+        if url:
+            import redis
+
+            self.r = redis.Redis.from_url(url, decode_responses=True)
+
+    def get(self, key: str):
+        if self.r:
+            v = self.r.get(key)
+            return json.loads(v) if v else None
+        hit = self.mem.get(key)
+        return hit[1] if hit and time.time() - hit[0] < self.ttl else None
+
+    def set(self, key: str, value) -> None:
+        if self.r:
+            self.r.setex(key, self.ttl, json.dumps(value, default=str))
+        else:
+            self.mem[key] = (time.time(), value)
+
+
+cache = _Cache(get_settings().redis_url)
+
+
+def _artifact(name: str) -> pd.DataFrame:
+    path = get_settings().artifacts_dir / name
+    if not path.exists():
+        raise HTTPException(503, f"{name} not found - run the pipeline (`alphacast pipeline`) first")
+    return pd.read_parquet(path)
+
+
+def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    return json.loads(df.to_json(orient="records", date_format="iso"))
+
+
+@app.get("/health")
+def health() -> dict:
+    s = get_settings()
+    summary = s.artifacts_dir / "run_summary.json"
+    asof = json.loads(summary.read_text())["asof_date"] if summary.exists() else None
+    return {"status": "ok", "version": __version__, "netuid": s.netuid, "model_asof": asof}
+
+
+@app.get("/forecast")
+def forecast(horizon: int | None = Query(None, description="days ahead (1, 3 or 7)")) -> list[dict]:
+    key = f"forecast:{horizon}"
+    if (hit := cache.get(key)) is not None:
+        return hit
+    fc = _artifact("forecasts.parquet")
+    if horizon is not None:
+        fc = fc[fc["horizon"] == horizon]
+        if fc.empty:
+            raise HTTPException(404, f"no forecast for horizon={horizon}")
+    out = _records(fc)
+    for r in out:
+        r["base_predictions"] = json.loads(r["base_predictions"])
+        r["stack_weights"] = json.loads(r["stack_weights"])
+    cache.set(key, out)
+    return out
+
+
+@app.get("/forecast/distribution")
+def forecast_distribution(freq: str = Query("1d", description="1d (days 1-7) or 4h (4h/12h/24h bars)")) -> list[dict]:
+    """Headline distribution forecast: price quantiles q025..q975, median, P(up), P(+/-10%)."""
+    key = f"forecast_dist:{freq}"
+    if (hit := cache.get(key)) is not None:
+        return hit
+    fc = _artifact("prob_forecast.parquet")
+    fc = fc[fc["freq"] == freq]
+    if fc.empty:
+        raise HTTPException(404, f"no distribution forecast for freq={freq}")
+    out = _records(fc)
+    for r in out:
+        r["weights"] = json.loads(r["weights"])
+        r["model_medians"] = json.loads(r["model_medians"])
+    cache.set(key, out)
+    return out
+
+
+@app.get("/metrics/probabilistic")
+def metrics_probabilistic(freq: str | None = None, horizon: int | None = None) -> list[dict]:
+    """CRPS skill vs random walk, calibration, coverage/width of 80% and 95% ranges, per model."""
+    m = _artifact("prob_metrics.parquet")
+    if freq is not None:
+        m = m[m["freq"] == freq]
+    if horizon is not None:
+        m = m[m["horizon"] == horizon]
+    return _records(m)
+
+
+@app.get("/history")
+def history(days: int = Query(90, ge=1, le=2000)) -> list[dict]:
+    d = pd.read_parquet(get_settings().processed_dir / "silver_daily.parquet").tail(days)
+    cols = ["date", "open", "high", "low", "close", "tao_in", "volume_tao", "net_tao_flow", "tao_emission_day", "tao_usd"]
+    return _records(d[[c for c in cols if c in d]])
+
+
+@app.get("/metrics")
+def metrics(horizon: int | None = None) -> list[dict]:
+    m = _artifact("model_metrics.parquet")
+    return _records(m if horizon is None else m[m["horizon"] == horizon])
+
+
+@app.get("/selling-backtest")
+def selling_backtest() -> dict:
+    path = get_settings().artifacts_dir / "selling_backtest.json"
+    if not path.exists():
+        raise HTTPException(503, "run `alphacast backtest-selling` first")
+    return json.loads(path.read_text())
+
+
+@app.get("/regimes")
+def regimes() -> list[dict]:
+    return load_regimes()
+
+
+class Question(BaseModel):
+    question: str
+    k: int = 6
+
+
+@app.post("/ask")
+def ask(q: Question) -> dict:
+    from alphacast.llm import rag
+
+    try:
+        return rag.answer(get_settings(), q.question, q.k)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, "vector index missing - run `alphacast index-knowledge`") from exc

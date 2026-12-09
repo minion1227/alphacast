@@ -1,0 +1,84 @@
+# Local stack: PostgreSQL warehouse, MongoDB bronze store, Redis cache,
+# the FastAPI service, the Streamlit dashboard and a one-shot pipeline job.
+#   docker compose up -d postgres mongo redis
+#   docker compose run --rm pipeline          # ingest -> build -> train -> report
+#   docker compose up -d api dashboard
+#   docker compose --profile airflow up -d    # optional scheduler (http://localhost:8080)
+
+x-app: &app
+  build:
+    context: .
+    args:
+      EXTRAS: "stores,llm,dashboard,dl,foundation"
+  image: alphacast:latest
+  env_file: [.env]
+  environment:
+    DATABASE_URL: postgresql+psycopg://alphacast:alphacast@postgres:5432/alphacast
+    MONGO_URI: mongodb://mongo:27017
+    REDIS_URL: redis://redis:6379/0
+  volumes:
+    - ./data:/app/data
+    - ./artifacts:/app/artifacts
+    - ./reports:/app/reports
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+    mongo: { condition: service_started }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: alphacast
+      POSTGRES_PASSWORD: alphacast
+      POSTGRES_DB: alphacast
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alphacast"]
+      interval: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    ports: ["27017:27017"]
+    volumes: [mongodata:/data/db]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  pipeline:
+    <<: *app
+    command: ["alphacast", "pipeline"]
+    profiles: ["job"]
+
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+
+  dashboard:
+    <<: *app
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    ports: ["8501:8501"]
+
+  airflow:
+    <<: *app
+    profiles: ["airflow"]
+    command: ["bash", "-c", "pip install --user 'apache-airflow==2.10.*' && ~/.local/bin/airflow standalone"]
+    environment:
+      AIRFLOW_HOME: /app/airflow
+      AIRFLOW__CORE__DAGS_FOLDER: /app/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      DATABASE_URL: postgresql+psycopg://alphacast:alphacast@postgres:5432/alphacast
+      MONGO_URI: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./dags:/app/dags
+      - ./data:/app/data
+      - ./artifacts:/app/artifacts
+    ports: ["8080:8080"]
+
+volumes:
+  pgdata:
+  mongodata:

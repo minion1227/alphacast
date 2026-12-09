@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.env
+*.egg-info/
+dist/
+build/
+
+# data & run outputs (reproducible with `alphacast pipeline`)
+data/*
+!data/sample/
+artifacts/
+airflow/
+spark-warehouse/
+metastore_db/
+derby.log
