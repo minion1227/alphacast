@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,9 +31,20 @@ def test_bundle_is_complete_and_strict_json(data):
     assert data["meta"]["headline"] in {m["model"] for m in data["metrics"]}
 
 
+def test_bundle_carries_the_chain_reads_for_the_live_price(data):
+    chain = data["meta"]["chain"]
+    assert chain["endpoints"] and all(u.startswith("https://") for u in chain["endpoints"])
+    assert chain["blocks_per_day"] == 7200
+    keys = chain["keys"]
+    assert set(keys) == {"tao_in", "alpha_in", "moving", "volume", "time"}
+    for k in keys.values():
+        assert re.fullmatch(r"0x[0-9a-f]{64,}", k)  # storage keys are precomputed, the browser never hashes
+    assert len(set(keys.values())) == len(keys)
+
+
 def test_static_site_export(tmp_path):
     out = build_site(tmp_path / "site")
-    for name in ("index.html", "app.js", "app.css", "charts.js", "icon.svg", "data.json", "knowledge.json", ".nojekyll"):
+    for name in ("index.html", "app.js", "app.css", "charts.js", "live.js", "icon.svg", "data.json", "knowledge.json", ".nojekyll"):
         assert (out / name).exists(), name
     assert json.loads((out / "data.json").read_text(encoding="utf-8"))["meta"]["live"] is False
     kb = json.loads((out / "knowledge.json").read_text(encoding="utf-8"))

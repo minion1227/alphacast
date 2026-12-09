@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from alphacast.config import Settings, get_settings, load_regimes
+from alphacast.ingest import substrate
 from alphacast.storage import snapshot
 
 REPO = "https://github.com/minion1227/alphacast"
@@ -116,6 +117,20 @@ def _point(settings: Settings) -> dict | None:
     return {"metrics": metrics, "importance": importance, "stack_weights": weights}
 
 
+# Public endpoints that answer browsers (CORS *). The archive node goes first: it also serves the state
+# from a day ago, for the 24h change. Lite nodes keep only recent state.
+BROWSER_RPC = ["https://archive.chain.opentensor.ai", "https://bittensor-finney.api.onfinality.io/public",
+               "https://entrypoint-finney.opentensor.ai"]
+
+
+def _chain(settings: Settings) -> dict:
+    """What the page needs to read the subnet's pool live from the chain: endpoints and storage keys."""
+    k = substrate.subnet_keys(settings.netuid)
+    return {"endpoints": BROWSER_RPC, "blocks_per_day": 7200, "refresh_s": 60,
+            "keys": {"tao_in": k["tao_in_rao"], "alpha_in": k["alpha_in_rao"], "moving": k["moving_price"],
+                     "volume": k["volume_cum_rao"], "time": substrate.TIMESTAMP_KEY}}
+
+
 def build(settings: Settings | None = None, live: bool = False) -> dict:
     """The data bundle behind every page of the dashboard."""
     s, from_snapshot = snapshot.resolve(settings or get_settings())
@@ -138,7 +153,7 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
             "n_oos": n_oos, "repo": REPO, "live": live, "from_snapshot": from_snapshot,
             "levels": [float(x) for x in summary.get("levels", [])] or [int(c[1:]) / 1000 for c in levels],
             "headline": HEADLINE, "baseline": BASELINE, "models": PROB_MODELS, "labels": PROB_LABELS,
-            "strategies": STRATEGIES,
+            "strategies": STRATEGIES, "chain": _chain(s),
         },
         "forecast": {} if pfc is None else {fq: _forecast(pfc, fq, levels) for fq in sorted(pfc["freq"].unique())},
         "metrics": [] if pm is None else _metrics(pm),

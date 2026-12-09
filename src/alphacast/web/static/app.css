@@ -158,7 +158,18 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .live { display: inline-flex; align-items: center; gap: 6px; }
 .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--up);
                 box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 22%, transparent); }
-.pulse .v { font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin: 6px 0 2px; }
+.live.pulsing::before { animation: ping 2.4s ease-out infinite; }
+.live.wait::before { background: var(--text-3); box-shadow: 0 0 0 3px var(--flat-bg); animation: blink 1.4s infinite; }
+.live.off::before { background: var(--gold-2); box-shadow: 0 0 0 3px var(--gold-soft); }
+@keyframes ping {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--up) 50%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--up) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .live.pulsing::before, .live.wait::before { animation: none; } }
+.pulse .v { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+            font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin: 6px 0 0; }
+.pulse .v .pill { letter-spacing: 0; }
+.pulse .when { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; margin-bottom: 2px; }
 .pulse .spark { display: block; width: 100%; height: 38px; margin: 4px 0 6px; }
 .pulse .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0 0;
               margin-top: 7px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }

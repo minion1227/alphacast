@@ -287,7 +287,10 @@ alphacast ask "Which model performs best at the 7-day horizon?"
 The [live dashboard](https://minion1227.github.io/alphacast/) is a hand-built HTML/CSS/JS front end (`src/alphacast/web/`) over one JSON
 data bundle. `alphacast serve` serves it with live data and the RAG analyst behind it; `alphacast build-site`
 exports it as a static site, which the `pages` workflow publishes to GitHub Pages on every push to `main`
-(there the analyst searches the knowledge base in the browser). The Streamlit version (`dashboard/app.py`)
+(there the analyst searches the knowledge base in the browser). In either form the page also reads the SN61
+pool straight from the Bittensor chain every minute (`live.js`: Substrate JSON-RPC to public Finney nodes, with
+the storage keys precomputed in the bundle). It shows the current price, block, 24-hour change and pool depth,
+and plots the live price against the forecast fan. If no node answers, it falls back to the snapshot. The Streamlit version (`dashboard/app.py`)
 runs on Streamlit Community Cloud. Both read the committed `snapshot/` folder (about 5 MB of model outputs)
 when there is no local run. To publish a new forecast:
 
