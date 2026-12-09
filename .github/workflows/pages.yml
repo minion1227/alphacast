@@ -1,14 +1,15 @@
 name: pages
 
-# The hosted dashboard: the web front end as a static site on GitHub Pages, rebuilt on every push to main.
-# Built from the committed snapshot/ (refresh it with `alphacast pipeline && alphacast snapshot`), so no
-# model or pipeline run is needed here.
+# The hosted dashboard: the web front end as a static site on GitHub Pages, rebuilt on every push to main
+# and after each daily re-forecast (forecast.yml calls this workflow: a push made by a workflow does not
+# trigger other workflows). Built from the committed snapshot/, so no model or pipeline run is needed here.
 # One-time setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main  # the tip, not the triggering commit: picks up a snapshot the forecast job just committed
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"

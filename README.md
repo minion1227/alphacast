@@ -292,7 +292,15 @@ pool straight from the Bittensor chain every minute (`live.js`: Substrate JSON-R
 the storage keys precomputed in the bundle). It shows the current price, block, 24-hour change and pool depth,
 and plots the live price against the forecast fan. If no node answers, it falls back to the snapshot. The Streamlit version (`dashboard/app.py`)
 runs on Streamlit Community Cloud. Both read the committed `snapshot/` folder (about 5 MB of model outputs)
-when there is no local run. To publish a new forecast:
+when there is no local run.
+
+The forecast refreshes itself every day. The `forecast` workflow runs at 00:23 UTC, just after the daily bar
+closes. It pulls the new blocks from the chain, rebuilds the features, and refits the distribution models,
+including a fresh walk-forward score. It then commits the refreshed `snapshot/` to `main` and republishes
+GitHub Pages. Raw chain data and the Chronos forecasts already computed are kept in the Actions cache, so a run
+only handles the new days. When the cache is empty, the run starts from the `pipeline-seed` branch. Each run's forecast table appears in the workflow's job summary, and the bot commits
+in `snapshot/` form a public, timestamped record of every forecast. The point-forecast stack and the miner
+backtest, which use deep-learning learners, are refreshed by hand:
 
 ```bash
 alphacast pipeline && alphacast snapshot

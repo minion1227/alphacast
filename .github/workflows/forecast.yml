@@ -1,0 +1,134 @@
+name: forecast
+
+# Daily re-forecast. Pulls the new blocks from the Bittensor chain, rebuilds the features, refits the
+# distribution models (walk-forward backtest + final forecast), commits the refreshed snapshot/ to main
+# and republishes the dashboard on GitHub Pages.
+#
+# State that is not in git (raw chain data, Chronos forecasts already computed) is carried between runs
+# in the Actions cache, so a run only fetches and scores the new days. If the cache is gone (unused for
+# 7 days), the run starts from the pipeline-seed branch (raw data + Chronos cache from a local run) and
+# catches up from there; without a seed it backfills everything, which can take hours on a CPU runner.
+# The point-forecast stack and the miner backtest (deep-learning learners) are not refit here: run
+# `alphacast pipeline && alphacast snapshot` locally for those.
+
+on:
+  schedule:
+    - cron: "23 0 * * *"  # 00:23 UTC, just after the day's bar closes (off the hour: fewer delayed starts)
+  workflow_dispatch:
+
+concurrency:
+  group: forecast
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300  # a normal run takes minutes; this covers a first run with no cache and no seed
+    permissions:
+      contents: write  # commit the refreshed snapshot
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    env:
+      UV_TORCH_BACKEND: cpu  # CPU wheels of torch (Chronos): no multi-GB CUDA download
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          activate-environment: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install
+        run: uv pip install -e ".[foundation]"
+
+      - name: Restore pipeline state (raw chain data, Chronos cache)
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            artifacts/chronos_cache
+          key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pipeline-state-
+      - name: Hugging Face model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('src/alphacast/config.py') }}
+          restore-keys: hf-
+
+      - name: Seed the state from the pipeline-seed branch (cache miss only)
+        if: steps.state.outputs.cache-matched-key == ''
+        run: |
+          # raw chain data + Chronos forecasts from a local run; unpacked with git archive so nothing is staged
+          if git fetch -q --depth 1 origin pipeline-seed; then
+            git archive FETCH_HEAD data artifacts | tar -x
+            echo "::notice::No cached state: seeded from the pipeline-seed branch, fetching only the days since."
+          else
+            echo "::notice::No cached state and no seed: backfilling the full history (slow, one-off)."
+          fi
+      - name: Ingest new blocks and market data
+        run: alphacast ingest all
+      - name: Build features
+        run: alphacast build
+      - name: Fit the distribution models and forecast
+        run: alphacast train-prob
+      - name: Save pipeline state  # also after a failure, so a long first backfill is not lost
+        if: always() && hashFiles('data/raw/*.parquet') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/raw
+            artifacts/chronos_cache
+          key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check the new forecast
+        run: |
+          python - <<'EOF'
+          import os
+          import pandas as pd
+          f = pd.read_parquet("artifacts/prob_forecast.parquet")
+          d = f[f["freq"] == "1d"].sort_values("horizon")
+          asof = pd.Timestamp(d["asof"].iloc[0])
+          asof = asof.tz_localize("UTC") if asof.tzinfo is None else asof
+          age = pd.Timestamp.now(tz="UTC") - asof
+          assert len(d) == 7, f"expected 7 daily horizons, got {len(d)}"
+          assert age < pd.Timedelta(days=3), f"forecast made from data {age} old: the chain data did not update"
+          q = d[[c for c in d.columns if c.startswith("q")]].to_numpy()
+          assert (q > 0).all() and (q[:, 1:] >= q[:, :-1]).all(), "quantiles must be positive and non-crossing"
+          rows = [f"| {r.horizon} | {pd.Timestamp(r.target_time):%a %d %b} | {r.median_price:.6f} | {r.q100:.5f} – {r.q900:.5f} | {r.prob_up:.0%} |"
+                  for r in d.itertuples()]
+          table = "\n".join(["| days ahead | target | median (TAO) | 80% range | chance up |", "|---|---|---|---|---|", *rows])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(f"### Forecast made from data to {asof:%Y-%m-%d %H:%M} UTC\n\n{table}\n")
+          print(table)
+          EOF
+
+      - name: Commit the refreshed snapshot
+        id: commit
+        run: |
+          alphacast snapshot
+          git add snapshot
+          if git diff --cached --quiet; then
+            echo "Forecast unchanged: nothing to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          asof=$(python -c "import pandas as pd; f = pd.read_parquet('snapshot/artifacts/prob_forecast.parquet'); print(str(f[f['freq'] == '1d']['asof'].iloc[0])[:10])")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "forecast: daily refresh, data to $asof"
+          git pull -q --rebase --autostash origin main
+          git push -q origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: forecast
+    if: needs.forecast.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
