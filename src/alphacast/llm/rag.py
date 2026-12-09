@@ -186,10 +186,11 @@ Answer:"""
 def answer(settings: Settings, question: str, k: int = 6) -> dict:
     docs = retrieve(settings, question, k)
     sources = [d.metadata["source"] for d in docs]
+    passages = [{"source": d.metadata["source"], "text": d.page_content} for d in docs]
     context = "\n\n".join(f"[{d.metadata['source']}] {d.page_content}" for d in docs)
     if not settings.openai_api_key:
         return {"answer": "(extractive mode - set OPENAI_API_KEY for generated answers)\n\n" + context,
-                "sources": sources, "mode": "extractive"}
+                "sources": sources, "mode": "extractive", "passages": passages}
     from langchain_core.output_parsers import StrOutputParser
     from langchain_core.prompts import ChatPromptTemplate
     from langchain_openai import ChatOpenAI
@@ -198,4 +199,4 @@ def answer(settings: Settings, question: str, k: int = 6) -> dict:
              | ChatOpenAI(model=settings.openai_model, temperature=0, api_key=settings.openai_api_key)
              | StrOutputParser())
     text = chain.invoke({"netuid": settings.netuid, "context": context, "question": question})
-    return {"answer": text, "sources": sources, "mode": "generative"}
+    return {"answer": text, "sources": sources, "mode": "generative", "passages": passages}

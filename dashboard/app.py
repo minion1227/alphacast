@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from html import escape
 
 import pandas as pd
 import streamlit as st
@@ -10,15 +12,77 @@ import streamlit as st
 from alphacast.config import get_settings, load_regimes
 from alphacast.storage import snapshot
 from alphacast.viz import charts
+from alphacast.viz.charts import PROB_LABELS
 
-st.set_page_config(page_title="alphacast", layout="wide")
+st.set_page_config(page_title="alphacast · SN61 alpha outlook", page_icon=":material/insights:", layout="wide")
+charts.use_theme("dark")
+T = charts.theme()
 # a local pipeline run if there is one, else the committed snapshot (hosted deploys run from a fresh clone)
 s, _ = snapshot.resolve(get_settings())
 a, p = s.artifacts_dir, s.processed_dir
 ARTIFACTS = ["model_metrics", "forecasts", "feature_importance", "oof_predictions",
              "prob_forecast", "prob_metrics", "prob_calibration"]
+REPO = "https://github.com/minion1227/alphacast"
+UP, DOWN = "#53c556", T.red  # status inks (always paired with an arrow and a sign)
+
+st.html(f"""<style>
+:root {{ --ac-card:{T.surface}; --ac-border:rgba(255,255,255,0.09); --ac-text:{T.text}; --ac-text2:{T.text2};
+        --ac-blue:{T.blue}; --ac-orange:{T.orange}; --ac-up:{UP}; --ac-down:{DOWN}; }}
+.block-container {{ padding-top: 4.2rem; padding-bottom: 3rem; max-width: 1320px; }}
+.ac-hero {{ margin-bottom: 1.1rem; }}
+.ac-eyebrow {{ color: var(--ac-blue); text-transform: uppercase; letter-spacing: .09em; font-size: .78rem; font-weight: 700; }}
+.ac-hero h1 {{ font-size: 2.45rem; line-height: 1.15; margin: .25rem 0 .35rem; padding: 0; font-weight: 700; }}
+.ac-sub {{ color: var(--ac-text2); font-size: 1.05rem; max-width: 820px; margin: 0 0 .8rem; }}
+.ac-chips {{ display: flex; flex-wrap: wrap; gap: .45rem; }}
+.ac-chip {{ padding: .22rem .75rem; border: 1px solid var(--ac-border); border-radius: 999px; font-size: .82rem;
+           color: var(--ac-text2); background: var(--ac-card); }}
+.ac-chip b {{ color: var(--ac-text); font-weight: 600; }}
+.ac-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: .4rem 0 1.2rem; }}
+.ac-card {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 16px 18px; }}
+.ac-card .lbl {{ color: var(--ac-text2); font-size: .86rem; }}
+.ac-card .val {{ color: var(--ac-text); font-size: 1.85rem; font-weight: 650; margin: .2rem 0 .3rem; }}
+.ac-card .foot {{ color: var(--ac-text2); font-size: .83rem; margin-top: .35rem; }}
+.ac-pill {{ display: inline-block; padding: .06rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }}
+.ac-pill.up {{ color: var(--ac-up); background: rgba(83,197,86,.13); }}
+.ac-pill.down {{ color: var(--ac-down); background: rgba(235,98,99,.13); }}
+.ac-pill.flat {{ color: var(--ac-text2); background: rgba(255,255,255,.07); }}
+.ac-callout {{ background: linear-gradient(135deg, rgba(51,140,237,.16), rgba(51,140,237,.03));
+              border: 1px solid rgba(51,140,237,.38); border-radius: 14px; padding: 18px 22px; margin: .2rem 0 1rem; }}
+.ac-callout .k {{ color: var(--ac-blue); font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }}
+.ac-callout p {{ margin: .35rem 0 0; font-size: 1.06rem; color: var(--ac-text); }}
+.ac-callout p.muted {{ color: var(--ac-text2); font-size: .95rem; }}
+.ac-days {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 6px 18px 12px; }}
+.ac-day {{ display: grid; grid-template-columns: 140px 110px 90px 150px minmax(200px, 1fr) 80px; gap: 14px; align-items: center;
+          padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-variant-numeric: tabular-nums; }}
+.ac-day:last-child {{ border-bottom: none; }}
+.ac-day.head {{ color: var(--ac-text2); font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; padding: 10px 0 6px; }}
+.ac-day .when b {{ display: block; color: var(--ac-text); font-weight: 600; }}
+.ac-day .when small {{ color: var(--ac-text2); }}
+.ac-day .num {{ color: var(--ac-text); font-weight: 600; }}
+.ac-rb {{ position: relative; height: 28px; }}
+.ac-rb .r95 {{ position: absolute; top: 9px; height: 10px; border-radius: 5px; background: rgba(51,140,237,.22); }}
+.ac-rb .r80 {{ position: absolute; top: 9px; height: 10px; border-radius: 5px; background: rgba(51,140,237,.6); }}
+.ac-rb .med {{ position: absolute; top: 6px; width: 12px; height: 12px; margin-left: -6px; margin-top: 1px; border-radius: 50%;
+              background: var(--ac-orange); border: 2px solid var(--ac-card); box-sizing: content-box; }}
+.ac-rb .now {{ position: absolute; top: 2px; height: 24px; border-left: 2px dashed rgba(255,255,255,.55); }}
+.ac-day .rng {{ color: var(--ac-text2); font-size: .9rem; }}
+.ac-legend {{ color: var(--ac-text2); font-size: .8rem; margin: .5rem 0 0; }}
+.ac-legend i {{ display: inline-block; vertical-align: middle; margin: 0 .3rem 0 .9rem; }}
+.ac-sec {{ font-size: 1.2rem; font-weight: 650; margin: 1.4rem 0 .15rem; color: var(--ac-text); }}
+.ac-sec-sub {{ color: var(--ac-text2); font-size: .92rem; margin: 0 0 .6rem; }}
+.ac-src {{ display: inline-block; font-size: .74rem; color: var(--ac-blue); border: 1px solid rgba(51,140,237,.4);
+          border-radius: 999px; padding: .02rem .55rem; margin-bottom: .35rem; }}
+.ac-foot {{ color: var(--ac-text2); font-size: .82rem; border-top: 1px solid var(--ac-border); margin-top: 2.5rem; padding-top: 1rem; }}
+.ac-foot a {{ color: var(--ac-text2); }}
+[class*="st-key-card"] {{ background: var(--ac-card); border-radius: 14px; border-color: var(--ac-border) !important; }}
+.stTabs [data-baseweb="tab-list"] {{ gap: .4rem; border-bottom: 1px solid var(--ac-border); }}
+.stTabs [data-baseweb="tab"] {{ padding: .55rem .9rem; border-radius: 10px 10px 0 0; }}
+.stTabs [data-baseweb="tab"] p {{ font-size: .98rem; }}
+@media (max-width: 900px) {{ .ac-day {{ grid-template-columns: 100px 95px 80px 1fr; }} .ac-day > :nth-child(5), .ac-day > :last-child {{ display: none; }} }}
+</style>""")
 
 
+# ------------------------------------------------------------------ data
 @st.cache_data(ttl=600)
 def load():
     out = {"daily": pd.read_parquet(p / "silver_daily.parquet")}
@@ -30,116 +94,407 @@ def load():
     return out
 
 
-def pct(x: float, base: float) -> str:
-    return f"{100 * (x / base - 1):+.1f}%"
+# ------------------------------------------------------------------ helpers
+def tau(x: float, d: int = 6) -> str:
+    return f"τ{x:.{d}f}"
 
 
+def chg(x: float, base: float) -> float:
+    return 100 * (x / base - 1)
+
+
+def pill(v: float, eps: float = 0.05) -> str:
+    if abs(v) < eps:
+        return '<span class="ac-pill flat">→ 0.0%</span>'
+    cls, arrow = ("up", "↑") if v > 0 else ("down", "↓")
+    return f'<span class="ac-pill {cls}">{arrow} {v:+.1f}%</span>'
+
+
+def card(label: str, value: str, extra: str = "", foot: str = "") -> str:
+    return (f'<div class="ac-card"><div class="lbl">{label}</div><div class="val">{value}</div>{extra}'
+            f'{f"<div class=foot>{foot}</div>" if foot else ""}</div>')
+
+
+def grid(cards: list[str]) -> None:
+    st.markdown(f'<div class="ac-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+def section(title: str, sub: str = "") -> None:
+    st.markdown(f'<div class="ac-sec">{title}</div>' + (f'<div class="ac-sec-sub">{sub}</div>' if sub else ""),
+                unsafe_allow_html=True)
+
+
+def show(fig) -> None:
+    st.plotly_chart(fig, theme=None, width="stretch",
+                    config={"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]})
+
+
+def leaning(p_up: float) -> str:
+    if p_up >= 0.56:
+        return "tilted upward"
+    if p_up <= 0.44:
+        return "tilted downward"
+    return "a toss-up: a rise and a fall are about equally likely"
+
+
+def when(ts: pd.Timestamp, h: int, freq: str) -> tuple[str, str]:
+    if freq == "1d":
+        return ("Tomorrow" if h == 1 else f"In {h} days"), f"{ts:%a %d %b}"
+    return f"In {4 * h} hours", f"{ts:%a %d %b, %H:%M} UTC"
+
+
+def range_rows(f: pd.DataFrame, freq: str) -> str:
+    """Per-horizon rows: median, change and an 80% / 95% range bar on a shared scale."""
+    lo, hi = float(f["q025"].min()), float(f["q975"].max())
+    pad = (hi - lo) * 0.04
+    lo, hi = lo - pad, hi + pad
+
+    def x(v: float) -> float:
+        return 100 * (v - lo) / (hi - lo)
+
+    c0 = float(f["last_close"].iloc[0])
+    rows = ['<div class="ac-day head"><span>Horizon</span><span>Median</span><span>Change</span>'
+            '<span>80% range</span><span>On a shared scale</span><span>Chance up</span></div>']
+    for r in f.itertuples():
+        w, dt = when(pd.Timestamp(r.target_time), int(r.horizon), freq)
+        bar = (f'<div class="ac-rb"><div class="r95" style="left:{x(r.q025):.2f}%;width:{x(r.q975) - x(r.q025):.2f}%"></div>'
+               f'<div class="r80" style="left:{x(r.q100):.2f}%;width:{x(r.q900) - x(r.q100):.2f}%"></div>'
+               f'<div class="now" style="left:{x(c0):.2f}%"></div>'
+               f'<div class="med" style="left:{x(r.median_price):.2f}%"></div>'
+               '</div>')
+        rows.append(f'<div class="ac-day"><span class="when"><b>{w}</b><small>{dt}</small></span>'
+                    f'<span class="num">{tau(r.median_price)}</span><span>{pill(chg(r.median_price, c0))}</span>'
+                    f'<span class="rng">{r.q100:.5f} – {r.q900:.5f}</span>{bar}<span class="num">{r.prob_up:.0%}</span></div>')
+    legend = ('<div class="ac-legend">'
+              f'<i style="width:22px;height:8px;border-radius:4px;background:rgba(51,140,237,.6)"></i>80% range'
+              f'<i style="width:22px;height:8px;border-radius:4px;background:rgba(51,140,237,.22)"></i>95% range'
+              f'<i style="width:10px;height:10px;border-radius:50%;background:{T.orange}"></i>median'
+              '<i style="height:14px;border-left:2px dashed rgba(255,255,255,.55)"></i>current price</div>')
+    return f'<div class="ac-days">{"".join(rows)}</div>{legend}'
+
+
+def accuracy_table(pm: pd.DataFrame, freq: str, model: str = "combo_crps") -> pd.DataFrame:
+    sk = pm[(pm["freq"] == freq) & (pm["model"] == model)].sort_values("horizon")
+    unit = (lambda h: f"{h} day" + ("s" if h > 1 else "")) if freq == "1d" else (lambda h: f"{4 * h} hours")
+    return pd.DataFrame({
+        "Horizon": [unit(int(h)) for h in sk["horizon"]],
+        "80% range held": sk["coverage80"].to_numpy() * 100,
+        "95% range held": sk["coverage95"].to_numpy() * 100,
+        "Typical 80% width": sk["width80_pct"].to_numpy(),
+        "Median miss": sk["median_mape_pct"].to_numpy(),
+        "Better than random walk": sk["crps_skill_vs_rw"].to_numpy() * 100,
+        "Statistically solid?": ["yes" if v < 0.05 else "not yet" for v in sk["dm_pvalue_crps"]],
+    })
+
+
+ACC_CONFIG = {
+    "80% range held": st.column_config.ProgressColumn(
+        help="How often the real price landed inside the 80% range. Close to 80% means the ranges are honest.",
+        format="%.1f%%", min_value=0, max_value=100),
+    "95% range held": st.column_config.ProgressColumn(
+        help="How often the real price landed inside the 95% range. Close to 95% means honest.",
+        format="%.1f%%", min_value=0, max_value=100),
+    "Typical 80% width": st.column_config.NumberColumn(
+        help="Average width of the 80% range as a share of the price. Narrower is more useful.", format="%.1f%%"),
+    "Median miss": st.column_config.NumberColumn(
+        help="Typical distance between the median forecast and the real price.", format="%.2f%%"),
+    "Better than random walk": st.column_config.NumberColumn(
+        help="CRPS skill: how much better the whole forecast distribution scored than a random walk with "
+             "historical volatility. Above 0 beats it.", format="%+.1f%%"),
+    "Statistically solid?": st.column_config.TextColumn(
+        help="Diebold-Mariano test on CRPS: 'yes' when p < 0.05, i.e. the edge is unlikely to be luck."),
+}
+
+
+# ------------------------------------------------------------------ page
 d = load()
 daily = d["daily"]
-st.title(f"Bittensor SN{s.netuid} alpha price forecaster")
-st.caption("On-chain pool data · distribution forecasts (GARCH, quantile ML, Chronos-3) + stacked point models · "
-           "not financial advice")
+pfc, pm, pc = d["prob_forecast"], d["prob_metrics"], d["prob_calibration"]
+f1 = pfc[pfc["freq"] == "1d"].sort_values("horizon") if pfc is not None else None
+asof = pd.Timestamp(f1["asof"].iloc[0]) if f1 is not None else pd.Timestamp(daily["date"].max())
+n_oos = int(pm.loc[(pm["model"] == "combo_crps") & (pm["freq"] == "1d"), "n"].max()) if pm is not None else None
 
-tab_fc, tab_4h, tab_hist, tab_models, tab_bt, tab_ask = st.tabs(
-    ["Forecast", "4-hour outlook", "History", "Models", "Backtest", "Ask the analyst"])
+chips = [f"Data to <b>{asof:%d %b %Y}, {asof:%H:%M} UTC</b>", "7 models combined"]
+if n_oos:
+    chips.append(f"Backtested on <b>{n_oos}</b> out-of-sample days")
+chips.append("Not financial advice")
+st.markdown(
+    f'<div class="ac-hero"><div class="ac-eyebrow">Bittensor · Subnet {s.netuid} (RedTeam) · dTAO alpha token</div>'
+    f'<h1>SN{s.netuid} alpha price outlook</h1>'
+    '<p class="ac-sub">Where the alpha price is likely to be over the next week, shown as ranges rather than a single '
+    'guess. Built from on-chain pool data and tested day by day without look-ahead.</p>'
+    f'<div class="ac-chips">{"".join(f"<span class=ac-chip>{c}</span>" for c in chips)}</div></div>',
+    unsafe_allow_html=True)
 
+tab_fc, tab_4h, tab_hist, tab_models, tab_bt, tab_ask = st.tabs([
+    ":material/insights: 7-day outlook", ":material/schedule: Next 24 hours", ":material/show_chart: Market history",
+    ":material/verified: Model accuracy", ":material/savings: Miner strategy", ":material/forum: Ask the analyst"])
+
+# ------------------------------------------------------------------ 7-day outlook
 with tab_fc:
-    pfc, pm = d["prob_forecast"], d["prob_metrics"]
-    if pfc is None:
-        st.warning("Run `alphacast train-prob` first.")
+    if f1 is None:
+        st.warning("No forecast yet. Run `alphacast train-prob` first.")
     else:
-        f = pfc[pfc["freq"] == "1d"].sort_values("horizon")
-        st.markdown("**Expected price range.** Each column gives the median and the range the price should land in "
-                    "with 80% probability. These ranges were backtested day by day without look-ahead.")
-        cols = st.columns(len(f) + 1)
-        cols[0].metric("Last price (TAO)", f"{f['last_close'].iloc[0]:.6f}")
-        cols[0].caption(f"as of {pd.Timestamp(f['asof'].iloc[0]):%Y-%m-%d %H:%M} UTC")
-        for c, r in zip(cols[1:], f.itertuples(), strict=True):
-            c.metric(f"+{r.horizon}d · {pd.Timestamp(r.target_time):%b %d}", f"{r.median_price:.6f}",
-                     pct(r.median_price, r.last_close), delta_color="off")
-            c.caption(f"80%: {r.q100:.5f}–{r.q900:.5f}  \nP(up) {r.prob_up:.0%} · P(−10%) {r.prob_down_10pct:.0%}")
-        lookback = st.slider("History shown (days)", 30, 365, 60)
-        st.plotly_chart(charts.distribution_fan(daily, pfc, lookback), width="stretch")
+        c0 = float(f1["last_close"].iloc[0])
+        r1, r7 = f1.iloc[0], f1.iloc[-1]
+        st.markdown(
+            '<div class="ac-callout"><div class="k">Bottom line</div>'
+            f'<p>Over the next 7 days the model expects the price to end near <b>{tau(r7.median_price)}</b> '
+            f'({chg(r7.median_price, c0):+.1f}%), with an <b>80% chance</b> it lands between '
+            f'<b>{tau(r7.q100, 5)}</b> and <b>{tau(r7.q900, 5)}</b> '
+            f'({chg(r7.q100, c0):+.0f}% to {chg(r7.q900, c0):+.0f}%).</p>'
+            f'<p class="muted">The direction is {leaning(r7.prob_up)} ({r7.prob_up:.0%} chance of ending higher). '
+            'Treat the ranges as the useful part: in backtests they held about as often as promised, '
+            'while the day-to-day direction stayed close to a coin flip.</p></div>',
+            unsafe_allow_html=True)
+        grid([
+            card("Current price", tau(c0), foot=f"TAO per alpha · {asof:%d %b %Y, %H:%M} UTC"),
+            card(f"Tomorrow · {pd.Timestamp(r1.target_time):%a %d %b}", tau(r1.median_price),
+                 pill(chg(r1.median_price, c0)), f"80% range {r1.q100:.5f} – {r1.q900:.5f}"),
+            card(f"In 7 days · {pd.Timestamp(r7.target_time):%a %d %b}", tau(r7.median_price),
+                 pill(chg(r7.median_price, c0)), f"80% range {r7.q100:.5f} – {r7.q900:.5f}"),
+            card("Chance of a 10%+ move in 7 days", f"{r7.prob_down_10pct:.0%} ↓ · {r7.prob_up_10pct:.0%} ↑",
+                 foot="Probability of ending at least 10% below / above today's price"),
+        ])
+
+        section("Day by day", "Median forecast and the range the price should land in, for each of the next 7 days.")
+        st.markdown(range_rows(f1, "1d"), unsafe_allow_html=True)
+
+        section("Forecast chart", "Recent price (blue) and the forecast fan: darker bands are more likely. "
+                                  "Hover for exact values.")
+        with st.container(border=True, key="card-fan"):
+            spans = {"1 month": 30, "2 months": 60, "3 months": 90, "6 months": 180, "1 year": 365}
+            pick = st.segmented_control("History shown", list(spans), default="2 months", key="fan_span",
+                                        label_visibility="collapsed") or "2 months"
+            show(charts.distribution_fan(daily, pfc, spans[pick], title=None))
+
         if pm is not None:
-            sk = pm[(pm["freq"] == "1d") & (pm["model"] == "combo_crps")].sort_values("horizon")
-            st.markdown("**How accurate these ranges have been** (out of sample, Sep 2025 – Dec 2026):")
-            st.dataframe(pd.DataFrame({
-                "horizon (days)": sk["horizon"],
-                "80% range held": (sk["coverage80"] * 100).round(1).astype(str) + "%",
-                "95% range held": (sk["coverage95"] * 100).round(1).astype(str) + "%",
-                "avg 80% width": sk["width80_pct"].round(1).astype(str) + "%",
-                "median error": sk["median_mape_pct"].round(2).astype(str) + "%",
-                "CRPS skill vs random walk": (sk["crps_skill_vs_rw"] * 100).round(1).astype(str) + "%",
-                "DM p-value": sk["dm_pvalue_crps"].round(3),
-            }), hide_index=True, width="stretch")
-        with st.expander("Full quantile table (price, TAO per alpha)"):
-            qc = [c for c in f.columns if c.startswith("q")]
-            st.dataframe(f.set_index("horizon")[["target_time", *qc]], width="stretch")
+            section("How reliable have these ranges been?",
+                    "Scored on every day of the out-of-sample backtest. Hover a column name for what it means.")
+            acc = accuracy_table(pm, "1d")
+            solid = [h for h, v in zip(acc["Horizon"], acc["Statistically solid?"], strict=True) if v == "yes"]
+            grid([
+                card("80% ranges held (1 day ahead)", f"{acc['80% range held'].iloc[0]:.0f}%",
+                     foot="Target: 80%. Close means the ranges are honest."),
+                card("Better than a random walk (1 day)", f"{acc['Better than random walk'].iloc[0]:+.1f}%",
+                     foot="CRPS skill; above 0 beats the standard baseline."),
+                card("Edge is statistically solid up to", solid[-1] if solid else "n/a",
+                     foot="Beyond that the forecast is about as good as the baseline."),
+            ])
+            st.dataframe(acc, hide_index=True, width="stretch", column_config=ACC_CONFIG)
+
+        with st.expander("Full quantile table (every 5th percentile, TAO per alpha)"):
+            qc = [c for c in f1.columns if c.startswith("q")]
+            qt = f1.set_index("horizon")[["target_time", *qc]].rename(
+                columns={c: f"{int(c[1:]) / 10:g}%" for c in qc}).rename_axis("days ahead")
+            st.dataframe(qt, width="stretch", column_config={"target_time": st.column_config.DatetimeColumn(
+                "target", format="ddd D MMM")} | {c: st.column_config.NumberColumn(format="%.6f")
+                                                  for c in qt.columns if c != "target_time"})
         fc = d["forecasts"]
         if fc is not None:
-            with st.expander("Point-forecast stack (original model set)"):
-                st.plotly_chart(charts.forecast_fan(daily, fc, lookback), width="stretch")
-                st.plotly_chart(charts.stack_weights(fc), width="stretch")
+            with st.expander("Point-forecast stack (the original single-number models)"):
+                show(charts.forecast_fan(daily, fc, 60))
+                show(charts.stack_weights(fc))
 
+# ------------------------------------------------------------------ next 24 hours
 with tab_4h:
-    pfc, pm = d["prob_forecast"], d["prob_metrics"]
-    if pfc is None or (pfc["freq"] == "4h").sum() == 0:
-        st.info("Run `alphacast train-prob --intraday`.")
+    f4 = pfc[pfc["freq"] == "4h"].sort_values("horizon") if pfc is not None else None
+    if f4 is None or f4.empty:
+        st.info("No intraday forecast yet. Run `alphacast train-prob --intraday`.")
     else:
-        f = pfc[pfc["freq"] == "4h"].sort_values("horizon")
-        cols = st.columns(len(f) + 1)
-        cols[0].metric("Last price (TAO)", f"{f['last_close'].iloc[0]:.6f}")
-        cols[0].caption(f"as of {pd.Timestamp(f['asof'].iloc[0]):%Y-%m-%d %H:%M} UTC")
-        for c, r in zip(cols[1:], f.itertuples(), strict=True):
-            c.metric(f"+{4 * r.horizon}h", f"{r.median_price:.6f}", pct(r.median_price, r.last_close),
-                     delta_color="off")
-            c.caption(f"80%: {r.q100:.5f}–{r.q900:.5f} · P(up) {r.prob_up:.0%}")
+        c0 = float(f4["last_close"].iloc[0])
+        t0 = pd.Timestamp(f4["asof"].iloc[0])
+        last = f4.iloc[-1]
+        st.markdown(
+            '<div class="ac-callout"><div class="k">Next 24 hours</div>'
+            f'<p>By {pd.Timestamp(last.target_time):%a %H:%M} UTC the price should most likely sit between '
+            f'<b>{tau(last.q100, 5)}</b> and <b>{tau(last.q900, 5)}</b> (80% range, '
+            f'{chg(last.q100, c0):+.1f}% to {chg(last.q900, c0):+.1f}%).</p>'
+            '<p class="muted">Built on 4-hour bars. Best used as a guide to how much the price may swing, '
+            'not to which way it will go.</p></div>', unsafe_allow_html=True)
+        grid([card("Current price", tau(c0), foot=f"{t0:%d %b %Y, %H:%M} UTC")] + [
+            card(f"{when(pd.Timestamp(r.target_time), int(r.horizon), '4h')[0]} · "
+                 f"{pd.Timestamp(r.target_time):%H:%M} UTC", tau(r.median_price),
+                 pill(chg(r.median_price, c0)), f"80% range {r.q100:.5f} – {r.q900:.5f} · {r.prob_up:.0%} chance up")
+            for r in f4.itertuples()])
+        section("Range by horizon")
+        st.markdown(range_rows(f4, "4h"), unsafe_allow_html=True)
         if pm is not None:
-            st.plotly_chart(charts.crps_skill(pm, "4h"), width="stretch")
-            st.dataframe(pm[pm["freq"] == "4h"].round(4), hide_index=True, width="stretch")
+            section("How reliable the intraday ranges have been")
+            st.dataframe(accuracy_table(pm, "4h"), hide_index=True, width="stretch", column_config=ACC_CONFIG)
+            with st.container(border=True, key="card-skill4h"):
+                st.markdown("**Accuracy by horizon, per model** · above 0 beats a random walk")
+                show(charts.crps_skill(pm, "4h", title=None))
 
+# ------------------------------------------------------------------ market history
 with tab_hist:
-    st.plotly_chart(charts.price_history(daily, load_regimes()), width="stretch")
-    st.plotly_chart(charts.net_flow(daily), width="stretch")
-    if (fig := charts.rank_gate(daily)) is not None:
-        st.plotly_chart(fig, width="stretch")
-    with st.expander("Daily table"):
-        st.dataframe(daily.iloc[::-1], width="stretch")
+    spans = {"3 months": 90, "6 months": 182, "1 year": 365, "All": None}
+    pick = st.segmented_control("Period", list(spans), default="6 months", key="hist_span",
+                                label_visibility="collapsed") or "6 months"
+    n = spans[pick]
+    h = daily if n is None else daily[daily["date"] >= daily["date"].max() - pd.Timedelta(days=n)]
+    c_now = float(daily["close"].iloc[-1])
+    c30 = float(daily["close"].iloc[-31]) if len(daily) > 30 else float(daily["close"].iloc[0])
+    hi_row = h.loc[h["close"].idxmax()]
+    lo_row = h.loc[h["close"].idxmin()]
+    flow30 = float(daily["net_tao_flow"].tail(30).sum())
+    grid([
+        card("Last close", tau(c_now), pill(chg(c_now, c30)), "change over the last 30 days"),
+        card(f"High ({pick.lower()})", tau(float(hi_row.close)), foot=f"{pd.Timestamp(hi_row.date):%d %b %Y}"),
+        card(f"Low ({pick.lower()})", tau(float(lo_row.close)), foot=f"{pd.Timestamp(lo_row.date):%d %b %Y}"),
+        card("Net TAO flow, last 30 days", f"{flow30:+,.0f} τ",
+             foot="Staked minus unstaked, excluding emission. Positive = buying pressure."),
+    ])
+    with st.container(border=True, key="card-price"):
+        st.markdown("**Alpha price** · grey lines mark protocol changes that shift how emissions work")
+        show(charts.price_history(h, load_regimes(), title=None))
+    with st.container(border=True, key="card-flow"):
+        st.markdown("**Net TAO flow into the pool** · blue = net staking (buying), red = net unstaking (selling)")
+        show(charts.net_flow(h, title=None))
+    if (fig := charts.rank_gate(h, title=None)) is not None:
+        with st.container(border=True, key="card-rank"):
+            st.markdown("**Emission-share rank among all subnets** · lower is better; above the line earns emission")
+            show(fig)
+    with st.expander("Daily data table"):
+        st.dataframe(h.iloc[::-1], width="stretch", hide_index=True)
+        st.download_button("Download CSV", h.to_csv(index=False).encode(), f"sn{s.netuid}_daily.csv", "text/csv",
+                           icon=":material/download:")
 
+# ------------------------------------------------------------------ model accuracy
 with tab_models:
-    pm, pc = d["prob_metrics"], d["prob_calibration"]
     if pm is not None:
-        st.subheader("Distribution models (CRPS)")
-        st.plotly_chart(charts.crps_skill(pm, "1d"), width="stretch")
-        hc = st.selectbox("Calibration horizon (days)", sorted(pm.loc[pm["freq"] == "1d", "horizon"].unique()))
-        st.plotly_chart(charts.calibration(pc, "1d", hc), width="stretch")
-        st.dataframe(pm[pm["freq"] == "1d"].round(4), hide_index=True, width="stretch")
-        st.subheader("Point models (original stack)")
+        st.markdown(
+            '<div class="ac-callout"><div class="k">How the forecasts are scored</div>'
+            '<p>Every model forecasts a full range of outcomes, and is scored with CRPS, which rewards ranges that '
+            'are both tight and right. "Skill" is how much better a model scored than a random walk that only '
+            'knows past volatility; above 0 beats it.</p>'
+            '<p class="muted">The headline forecast blends the models with weights chosen out of sample, so it is '
+            'never tuned on the days it is scored on.</p></div>', unsafe_allow_html=True)
+        with st.container(border=True, key="card-skill"):
+            st.markdown("**Forecast skill by horizon** · thick line = the combined headline forecast")
+            show(charts.crps_skill(pm, "1d", title=None))
+
+        section("Compare models at one horizon")
+        hs = sorted(int(x) for x in pm.loc[pm["freq"] == "1d", "horizon"].unique())
+        hc = st.segmented_control("Horizon", [f"{x} day{'s' if x > 1 else ''}" for x in hs], default="1 day",
+                                  key="cal_h", label_visibility="collapsed") or "1 day"
+        hz = int(hc.split()[0])
+        left, right = st.columns([1, 1.15], gap="medium")
+        with left, st.container(border=True, key="card-calib"):
+            st.markdown("**Calibration** · on the dotted diagonal = honest probabilities")
+            show(charts.calibration(pc, "1d", hz, title=None))
+        with right:
+            mt = pm[(pm["freq"] == "1d") & (pm["horizon"] == hz)].copy()
+            mt["Model"] = mt["model"].map(PROB_LABELS).fillna(mt["model"])
+            mt = mt.sort_values("crps_skill_vs_rw", ascending=False)
+            st.markdown("**All models at this horizon** · best first")
+            st.dataframe(pd.DataFrame({
+                "Model": mt["Model"], "Skill": mt["crps_skill_vs_rw"] * 100,
+                "p-value": mt["dm_pvalue_crps"].map(lambda v: "baseline" if pd.isna(v) else f"{v:.3f}"),
+                "80% held": mt["coverage80"] * 100, "80% width": mt["width80_pct"],
+            }), hide_index=True, width="stretch", height=36 * (len(mt) + 1) + 4, column_config={
+                "Model": st.column_config.TextColumn(width="medium"),
+                "Skill": st.column_config.NumberColumn(format="%+.1f%%", help="CRPS skill vs the random walk"),
+                "p-value": st.column_config.TextColumn(help="Diebold-Mariano test vs the random walk; < 0.05 = solid"),
+                "80% held": st.column_config.NumberColumn(format="%.1f%%", help="Target 80%"),
+                "80% width": st.column_config.NumberColumn(format="%.1f%%", help="Average range width")})
+
     m = d["model_metrics"]
     if m is not None:
-        st.plotly_chart(charts.leaderboard(m), width="stretch")
-        st.dataframe(m, width="stretch")
-        h = st.selectbox("Feature importance horizon", sorted(m["horizon"].unique()))
-        st.plotly_chart(charts.feature_importance(d["feature_importance"], h), width="stretch")
-        oof = d["oof_predictions"]
-        model = st.selectbox("Out-of-sample predictions for", sorted(oof["model"].unique()),
-                             index=sorted(oof["model"].unique()).index("stack_nnls"))
-        sub = oof[(oof["model"] == model) & (oof["horizon"] == h)].set_index("date")[["y_true", "y_pred"]]
-        st.line_chart(sub)
+        with st.expander("Point-forecast models (original stack): leaderboard, drivers, predictions"):
+            show(charts.leaderboard(m))
+            hs_p = sorted(int(x) for x in m["horizon"].unique())
+            hp = st.selectbox("Horizon (days)", hs_p, key="pt_h")
+            show(charts.feature_importance(d["feature_importance"], hp))
+            oof = d["oof_predictions"]
+            models = sorted(oof["model"].unique())
+            model = st.selectbox("Out-of-sample predictions for", models,
+                                 index=models.index("stack_nnls") if "stack_nnls" in models else 0)
+            sub = oof[(oof["model"] == model) & (oof["horizon"] == hp)].set_index("date")[["y_true", "y_pred"]]
+            show(charts.oof_lines(sub, title=f"{model}: predicted vs actual {hp}-day log return"))
+            st.dataframe(m, width="stretch", hide_index=True)
 
+# ------------------------------------------------------------------ miner strategy
+NAMES = {"sell_daily": "Sell every day", "sell_weekly": "Sell once a week", "hold_until_end": "Hold until the end",
+         "model_guided": "Sell when the model says", "oracle_upper_bound": "Perfect hindsight (upper bound)"}
 with tab_bt:
-    if d["selling"]:
-        st.plotly_chart(charts.selling(d["selling"]), width="stretch")
-        st.json(d["selling"])
-    else:
+    sb = d["selling"]
+    if not sb:
         st.info("Run `alphacast backtest-selling`.")
+    else:
+        recv, vs = sb["tao_received"], sb["vs_sell_daily_pct"]
+        real = {k: v for k, v in recv.items() if k != "oracle_upper_bound"}
+        best = max(real, key=real.get)
+        st.markdown(
+            '<div class="ac-callout"><div class="k">The question</div>'
+            f'<p>A miner earns {sb["daily_alpha"]:,.0f} alpha a day. Over {sb["days"]} days '
+            f'({sb["period"][0]} to {sb["period"][1]}), which selling rule turned it into the most TAO?</p>'
+            f'<p class="muted">Answer: <b>{NAMES.get(best, best)}</b>. Holding lost '
+            f'{abs(vs["hold_until_end"]):.0f}%, and timing sales with the model did not beat simply selling daily.'
+            '</p></div>', unsafe_allow_html=True)
+        grid([card(NAMES.get(k, k), f"{v:,.0f} τ", pill(vs[k]) if k != "sell_daily" else
+                   '<span class="ac-pill flat">baseline</span>', "TAO received")
+              for k, v in recv.items()])
+        with st.container(border=True, key="card-sell"):
+            st.markdown("**TAO received compared with selling every day**")
+            relabeled = {**sb, "vs_sell_daily_pct": {(k if k == "sell_daily" else NAMES.get(k, k)): v
+                                                     for k, v in vs.items()}}
+            show(charts.selling(relabeled, title=None))
+        with st.expander("Raw backtest output"):
+            st.json(sb)
 
+# ------------------------------------------------------------------ analyst
+def passage(psg: dict, key: str) -> None:
+    """One retrieved passage as a card; markdown headings become bold lines so they stay body-sized."""
+    text = re.sub(r"^#+\s*(.+)$", r"**\1**", escape(psg["text"]).replace("$", "\\$"), flags=re.M)
+    with st.container(border=True, key=key):
+        st.markdown(f'<span class="ac-src">{escape(psg["source"])}</span>', unsafe_allow_html=True)
+        st.markdown(text)
+
+
+EXAMPLES = ["What happened to the alpha price in September 2026 and why?",
+            "Which model performs best at the 7-day horizon?",
+            "How did the emission gate affect SN61?",
+            "Should a miner sell daily or hold?"]
 with tab_ask:
-    q = st.text_input("Question", "What happened to the alpha price in September 2026 and why?")
-    if st.button("Ask") and q:
+    st.markdown(
+        '<div class="ac-callout"><div class="k">Ask the analyst</div>'
+        '<p>Ask a question about SN61\'s market history, protocol changes or the models. Answers come from '
+        'weekly market notes, the model report and the methodology, with sources.</p></div>',
+        unsafe_allow_html=True)
+    if "chat" not in st.session_state:
+        st.session_state.chat = []
+    picked = st.pills("Try one of these", EXAMPLES, key="ask_example")
+    typed = st.chat_input("Ask about SN61 prices, flows, regimes or models")
+    q = typed or (picked if picked and picked != st.session_state.get("last_example") else None)
+    if picked:
+        st.session_state.last_example = picked
+    if q:
         from alphacast.llm import rag
 
-        with st.spinner("retrieving..."):
-            res = rag.answer(s, q)
-        st.markdown(res["answer"])
-        st.caption("Sources: " + ", ".join(res["sources"]))
+        with st.spinner("Searching the knowledge base..."):
+            st.session_state.chat.append({"q": q, "res": rag.answer(s, q)})
+    for ti, turn in reversed(list(enumerate(st.session_state.chat))):
+        with st.chat_message("user"):
+            st.markdown(escape(turn["q"]))
+        with st.chat_message("assistant"):
+            res = turn["res"]
+            if res.get("mode") == "generative":
+                st.markdown(res["answer"])
+                st.caption("Sources: " + ", ".join(res["sources"]))
+            else:
+                st.markdown("Here are the most relevant passages from the knowledge base:")
+                passages = res.get("passages", [])
+                for i, psg in enumerate(passages[:3]):
+                    passage(psg, f"card-psg-{ti}-{i}")
+                if len(passages) > 3:
+                    with st.expander(f"{len(passages) - 3} more passages"):
+                        for i, psg in enumerate(passages[3:], 3):
+                            passage(psg, f"card-psg-{ti}-{i}")
+                st.caption("Quoted passages. Set OPENAI_API_KEY in the app secrets for written answers.")
+
+st.markdown(
+    f'<div class="ac-foot">alphacast · research project, not financial advice · '
+    f'<a href="{REPO}" target="_blank">source code on GitHub</a> · '
+    f'<a href="{REPO}/blob/main/knowledge/methodology.md" target="_blank">methodology</a></div>',
+    unsafe_allow_html=True)

@@ -1,0 +1,18 @@
+# Dashboard look: one deliberate dark theme. Values are the dark steps of the
+# validated palette also used by the charts (alphacast.viz.charts.DARK).
+[theme]
+base = "dark"
+primaryColor = "#338ced"
+backgroundColor = "#0b0b0b"
+secondaryBackgroundColor = "#191919"
+textColor = "#efefef"
+borderColor = "#2a2a2a"
+linkColor = "#6aabf1"
+showWidgetBorder = true
+baseRadius = "medium"
+
+[client]
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
