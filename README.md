@@ -6,6 +6,15 @@ LLM analyst.**
 
 **Live dashboard: [alphacast.streamlit.app](https://alphacast.streamlit.app/)** (Streamlit Community Cloud)
 
+[![alphacast dashboard: 7-day outlook](docs/img/dashboard.png)](https://alphacast.streamlit.app/)
+
+<details>
+<summary>More of the dashboard: model accuracy page</summary>
+
+[![alphacast dashboard: model accuracy](docs/img/dashboard_accuracy.png)](https://alphacast.streamlit.app/accuracy)
+
+</details>
+
 > Research project. Crypto returns are close to unpredictable; nothing here is financial advice.
 > The point is to measure honestly how much signal there is and to quantify the uncertainty.
 
