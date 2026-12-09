@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from html import escape
 from pathlib import Path
 
@@ -17,78 +18,104 @@ from alphacast.viz.charts import PROB_LABELS
 
 st.set_page_config(page_title="alphacast · SN61 alpha outlook", page_icon=":material/insights:", layout="wide",
                    initial_sidebar_state="expanded")
-charts.use_theme("dark")
-T = charts.theme()
+# Light or dark follows the visitor's system setting (or their pick in the app menu). The page
+# styling below switches by itself (CSS light-dark()); charts are drawn for the mode the browser
+# reports on each run, on a transparent background so the card behind them shows through.
+_mode = "light" if st.context.theme.type == "light" else "dark"
+_FONT = '"Source Sans", "Source Sans Pro", system-ui, -apple-system, "Segoe UI", sans-serif'
+charts.use_theme(charts.DARK if _mode == "dark" else replace(charts.LIGHT, paper="rgba(0,0,0,0)", font=_FONT))
 # a local pipeline run if there is one, else the committed snapshot (hosted deploys run from a fresh clone)
 s, _ = snapshot.resolve(get_settings())
 a, p = s.artifacts_dir, s.processed_dir
 ARTIFACTS = ["model_metrics", "forecasts", "feature_importance", "oof_predictions",
              "prob_forecast", "prob_metrics", "prob_calibration"]
 REPO = "https://github.com/minion1227/alphacast"
-UP, DOWN = "#53c556", T.red  # status inks (always paired with an arrow and a sign)
 
-st.html(f"""<style>
-:root {{ --ac-card:{T.surface}; --ac-border:rgba(255,255,255,0.09); --ac-text:{T.text}; --ac-text2:{T.text2};
-        --ac-blue:{T.blue}; --ac-orange:{T.orange}; --ac-up:{UP}; --ac-down:{DOWN}; }}
-.block-container {{ padding-top: 4.2rem; padding-bottom: 3rem; max-width: 1320px; }}
-.ac-hero {{ margin-bottom: 1.1rem; }}
-.ac-eyebrow {{ color: var(--ac-blue); text-transform: uppercase; letter-spacing: .09em; font-size: .78rem; font-weight: 700; }}
-.ac-hero h1 {{ font-size: 2.45rem; line-height: 1.15; margin: .25rem 0 .35rem; padding: 0; font-weight: 700; }}
-.ac-sub {{ color: var(--ac-text2); font-size: 1.05rem; max-width: 820px; margin: 0 0 .8rem; }}
-.ac-chips {{ display: flex; flex-wrap: wrap; gap: .45rem; }}
-.ac-chip {{ padding: .22rem .75rem; border: 1px solid var(--ac-border); border-radius: 999px; font-size: .82rem;
-           color: var(--ac-text2); background: var(--ac-card); }}
-.ac-chip b {{ color: var(--ac-text); font-weight: 600; }}
-.ac-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: .4rem 0 1.2rem; }}
-.ac-card {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 16px 18px; }}
-.ac-card .lbl {{ color: var(--ac-text2); font-size: .86rem; }}
-.ac-card .val {{ color: var(--ac-text); font-size: 1.85rem; font-weight: 650; margin: .2rem 0 .3rem; }}
-.ac-card .foot {{ color: var(--ac-text2); font-size: .83rem; margin-top: .35rem; }}
-.ac-pill {{ display: inline-block; padding: .06rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }}
-.ac-pill.up {{ color: var(--ac-up); background: rgba(83,197,86,.13); }}
-.ac-pill.down {{ color: var(--ac-down); background: rgba(235,98,99,.13); }}
-.ac-pill.flat {{ color: var(--ac-text2); background: rgba(255,255,255,.07); }}
-.ac-callout {{ background: linear-gradient(135deg, rgba(51,140,237,.16), rgba(51,140,237,.03));
-              border: 1px solid rgba(51,140,237,.38); border-radius: 14px; padding: 18px 22px; margin: .2rem 0 1rem; }}
-.ac-callout .k {{ color: var(--ac-blue); font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }}
-.ac-callout p {{ margin: .35rem 0 0; font-size: 1.06rem; color: var(--ac-text); }}
-.ac-callout p.muted {{ color: var(--ac-text2); font-size: .95rem; }}
-.ac-days {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 6px 18px 12px; }}
-.ac-day {{ display: grid; grid-template-columns: 140px 110px 90px 150px minmax(200px, 1fr) 80px; gap: 14px; align-items: center;
-          padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-variant-numeric: tabular-nums; }}
-.ac-day:last-child {{ border-bottom: none; }}
-.ac-day.head {{ color: var(--ac-text2); font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; padding: 10px 0 6px; }}
-.ac-day .when b {{ display: block; color: var(--ac-text); font-weight: 600; }}
-.ac-day .when small {{ color: var(--ac-text2); }}
-.ac-day .num {{ color: var(--ac-text); font-weight: 600; }}
-.ac-rb {{ position: relative; height: 28px; }}
-.ac-rb .r95 {{ position: absolute; top: 9px; height: 10px; border-radius: 5px; background: rgba(51,140,237,.22); }}
-.ac-rb .r80 {{ position: absolute; top: 9px; height: 10px; border-radius: 5px; background: rgba(51,140,237,.6); }}
-.ac-rb .med {{ position: absolute; top: 6px; width: 12px; height: 12px; margin-left: -6px; margin-top: 1px; border-radius: 50%;
-              background: var(--ac-orange); border: 2px solid var(--ac-card); box-sizing: content-box; }}
-.ac-rb .now {{ position: absolute; top: 2px; height: 24px; border-left: 2px dashed rgba(255,255,255,.55); }}
-.ac-day .rng {{ color: var(--ac-text2); font-size: .9rem; }}
-.ac-legend {{ color: var(--ac-text2); font-size: .8rem; margin: .5rem 0 0; }}
-.ac-legend i {{ display: inline-block; vertical-align: middle; margin: 0 .3rem 0 .9rem; }}
-.ac-sec {{ font-size: 1.2rem; font-weight: 650; margin: 1.4rem 0 .15rem; color: var(--ac-text); }}
-.ac-sec-sub {{ color: var(--ac-text2); font-size: .92rem; margin: 0 0 .6rem; }}
-.ac-src {{ display: inline-block; font-size: .74rem; color: var(--ac-blue); border: 1px solid rgba(51,140,237,.4);
-          border-radius: 999px; padding: .02rem .55rem; margin-bottom: .35rem; }}
-[class*="st-key-card"] {{ background: var(--ac-card); border-radius: 14px; border-color: var(--ac-border) !important; }}
-[data-testid="stSidebar"] {{ border-right: 1px solid var(--ac-border); }}
-[data-testid="stSidebarNav"] a {{ border-radius: 8px; }}
-.ac-side {{ background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 12px; padding: 14px 16px;
-           margin-top: .4rem; font-variant-numeric: tabular-nums; }}
-.ac-side .lbl {{ color: var(--ac-text2); font-size: .8rem; }}
-.ac-side .v {{ color: var(--ac-text); font-size: 1.5rem; font-weight: 650; margin: .1rem 0; }}
-.ac-side .s {{ color: var(--ac-text2); font-size: .76rem; margin-bottom: .5rem; }}
-.ac-side .row {{ display: flex; justify-content: space-between; gap: .5rem; padding: .38rem 0; font-size: .84rem;
-                border-top: 1px solid rgba(255,255,255,.06); color: var(--ac-text2); }}
-.ac-side .row b {{ color: var(--ac-text); font-weight: 600; white-space: nowrap; }}
-.ac-side-links {{ font-size: .84rem; margin: .9rem 0 .3rem; color: var(--ac-text2); }}
-.ac-side-links a {{ color: var(--ac-blue); text-decoration: none; }}
-.ac-side-note {{ font-size: .76rem; color: var(--ac-text2); }}
-@media (max-width: 900px) {{ .ac-day {{ grid-template-columns: 100px 95px 80px 1fr; }} .ac-day > :nth-child(5), .ac-day > :last-child {{ display: none; }} }}
+st.html("""<style>
+:root, .stApp {
+  /* light-dark(): first value in light mode, second in dark. Streamlit sets color-scheme on .stApp. */
+  --ac-card: light-dark(#ffffff, #191919);
+  --ac-border: light-dark(rgba(11,11,11,.10), rgba(255,255,255,.09));
+  --ac-hair: light-dark(rgba(11,11,11,.07), rgba(255,255,255,.06));
+  --ac-text: light-dark(#191919, #efefef); --ac-text2: light-dark(#666666, #9c9c9c);
+  --ac-blue: light-dark(#1b65c0, #338ced);               /* blue used as text (eyebrows, links) */
+  --ac-orange: light-dark(#f47230, #e76624);
+  --ac-up: light-dark(#006c10, #53c556); --ac-down: light-dark(#c9302f, #eb6263);  /* always with an arrow and a sign */
+  --ac-up-bg: light-dark(rgba(10,172,35,.11), rgba(83,197,86,.13));
+  --ac-down-bg: light-dark(rgba(220,60,61,.10), rgba(235,98,99,.13));
+  --ac-flat-bg: light-dark(rgba(11,11,11,.06), rgba(255,255,255,.07));
+  --ac-tint: light-dark(rgba(37,125,224,.09), rgba(51,140,237,.16));
+  --ac-tint-end: light-dark(rgba(37,125,224,.02), rgba(51,140,237,.03));
+  --ac-tint-line: light-dark(rgba(37,125,224,.32), rgba(51,140,237,.38));
+  --ac-r95: light-dark(rgba(37,125,224,.20), rgba(51,140,237,.22));
+  --ac-r80: light-dark(rgba(37,125,224,.62), rgba(51,140,237,.60));
+  --ac-now: light-dark(rgba(11,11,11,.50), rgba(255,255,255,.55));
+  --ac-grid: light-dark(#ececec, #303030);
+}
+.block-container { padding-top: 4.2rem; padding-bottom: 3rem; max-width: 1320px; }
+.ac-hero { margin-bottom: 1.1rem; }
+.ac-eyebrow { color: var(--ac-blue); text-transform: uppercase; letter-spacing: .09em; font-size: .78rem; font-weight: 700; }
+.ac-hero h1 { font-size: 2.45rem; line-height: 1.15; margin: .25rem 0 .35rem; padding: 0; font-weight: 700; }
+.ac-sub { color: var(--ac-text2); font-size: 1.05rem; max-width: 820px; margin: 0 0 .8rem; }
+.ac-chips { display: flex; flex-wrap: wrap; gap: .45rem; }
+.ac-chip { padding: .22rem .75rem; border: 1px solid var(--ac-border); border-radius: 999px; font-size: .82rem;
+           color: var(--ac-text2); background: var(--ac-card); }
+.ac-chip b { color: var(--ac-text); font-weight: 600; }
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: .4rem 0 1.2rem; }
+.ac-card { background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 16px 18px; }
+.ac-card .lbl { color: var(--ac-text2); font-size: .86rem; }
+.ac-card .val { color: var(--ac-text); font-size: 1.85rem; font-weight: 650; margin: .2rem 0 .3rem; }
+.ac-card .foot { color: var(--ac-text2); font-size: .83rem; margin-top: .35rem; }
+.ac-pill { display: inline-block; padding: .06rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+.ac-pill.up { color: var(--ac-up); background: var(--ac-up-bg); }
+.ac-pill.down { color: var(--ac-down); background: var(--ac-down-bg); }
+.ac-pill.flat { color: var(--ac-text2); background: var(--ac-flat-bg); }
+.ac-callout { background: linear-gradient(135deg, var(--ac-tint), var(--ac-tint-end));
+              border: 1px solid var(--ac-tint-line); border-radius: 14px; padding: 18px 22px; margin: .2rem 0 1rem; }
+.ac-callout .k { color: var(--ac-blue); font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }
+.ac-callout p { margin: .35rem 0 0; font-size: 1.06rem; color: var(--ac-text); }
+.ac-callout p.muted { color: var(--ac-text2); font-size: .95rem; }
+.ac-days { background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 14px; padding: 6px 18px 12px; }
+.ac-day { display: grid; grid-template-columns: 140px 110px 90px 150px minmax(200px, 1fr) 80px; gap: 14px; align-items: center;
+          padding: 11px 0; border-bottom: 1px solid var(--ac-hair); font-variant-numeric: tabular-nums; }
+.ac-day:last-child { border-bottom: none; }
+.ac-day.head { color: var(--ac-text2); font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; padding: 10px 0 6px; }
+.ac-day .when b { display: block; color: var(--ac-text); font-weight: 600; }
+.ac-day .when small { color: var(--ac-text2); }
+.ac-day .num { color: var(--ac-text); font-weight: 600; }
+.ac-rb { position: relative; height: 28px; }
+.ac-rb .r95 { position: absolute; top: 9px; height: 10px; border-radius: 5px; background: var(--ac-r95); }
+.ac-rb .r80 { position: absolute; top: 9px; height: 10px; border-radius: 5px; background: var(--ac-r80); }
+.ac-rb .med { position: absolute; top: 6px; width: 12px; height: 12px; margin-left: -6px; margin-top: 1px; border-radius: 50%;
+              background: var(--ac-orange); border: 2px solid var(--ac-card); box-sizing: content-box; }
+.ac-rb .now { position: absolute; top: 2px; height: 24px; border-left: 2px dashed var(--ac-now); }
+.ac-day .rng { color: var(--ac-text2); font-size: .9rem; }
+.ac-legend { color: var(--ac-text2); font-size: .8rem; margin: .5rem 0 0; }
+.ac-legend i { display: inline-block; vertical-align: middle; margin: 0 .3rem 0 .9rem; }
+.ac-sec { font-size: 1.2rem; font-weight: 650; margin: 1.4rem 0 .15rem; color: var(--ac-text); }
+.ac-sec-sub { color: var(--ac-text2); font-size: .92rem; margin: 0 0 .6rem; }
+.ac-src { display: inline-block; font-size: .74rem; color: var(--ac-blue); border: 1px solid var(--ac-tint-line);
+          border-radius: 999px; padding: .02rem .55rem; margin-bottom: .35rem; }
+[class*="st-key-card"] { background: var(--ac-card); border-radius: 14px; border-color: var(--ac-border) !important; }
+[data-testid="stSidebar"] { border-right: 1px solid var(--ac-border); }
+[data-testid="stSidebarNav"] a { border-radius: 8px; }
+.ac-side { background: var(--ac-card); border: 1px solid var(--ac-border); border-radius: 12px; padding: 14px 16px;
+           margin-top: .4rem; font-variant-numeric: tabular-nums; }
+.ac-side .lbl { color: var(--ac-text2); font-size: .8rem; }
+.ac-side .v { color: var(--ac-text); font-size: 1.5rem; font-weight: 650; margin: .1rem 0; }
+.ac-side .s { color: var(--ac-text2); font-size: .76rem; margin-bottom: .5rem; }
+.ac-side .row { display: flex; justify-content: space-between; gap: .5rem; padding: .38rem 0; font-size: .84rem;
+                border-top: 1px solid var(--ac-hair); color: var(--ac-text2); }
+.ac-side .row b { color: var(--ac-text); font-weight: 600; white-space: nowrap; }
+.ac-side-links { font-size: .84rem; margin: .9rem 0 .3rem; color: var(--ac-text2); }
+.ac-side-links a { color: var(--ac-blue); text-decoration: none; }
+.ac-side-note { font-size: .76rem; color: var(--ac-text2); }
+/* chart text and grid follow the mode at once; the next run redraws the charts in it fully */
+.js-plotly-plot .xtick text, .js-plotly-plot .ytick text, .js-plotly-plot .g-xtitle text, .js-plotly-plot .g-ytitle text,
+.js-plotly-plot .legendtext, .js-plotly-plot .legendtitletext { fill: var(--ac-text2) !important; }
+.js-plotly-plot .gtitle, .js-plotly-plot .annotation-text { fill: var(--ac-text) !important; }
+.js-plotly-plot .gridlayer path { stroke: var(--ac-grid) !important; }
+@media (max-width: 900px) { .ac-day { grid-template-columns: 100px 95px 80px 1fr; } .ac-day > :nth-child(5), .ac-day > :last-child { display: none; } }
 </style>""")
 
 
@@ -176,10 +203,10 @@ def range_rows(f: pd.DataFrame, freq: str) -> str:
                     f'<span class="num">{tau(r.median_price)}</span><span>{pill(chg(r.median_price, c0))}</span>'
                     f'<span class="rng">{r.q100:.5f} – {r.q900:.5f}</span>{bar}<span class="num">{r.prob_up:.0%}</span></div>')
     legend = ('<div class="ac-legend">'
-              f'<i style="width:22px;height:8px;border-radius:4px;background:rgba(51,140,237,.6)"></i>80% range'
-              f'<i style="width:22px;height:8px;border-radius:4px;background:rgba(51,140,237,.22)"></i>95% range'
-              f'<i style="width:10px;height:10px;border-radius:50%;background:{T.orange}"></i>median'
-              '<i style="height:14px;border-left:2px dashed rgba(255,255,255,.55)"></i>current price</div>')
+              '<i style="width:22px;height:8px;border-radius:4px;background:var(--ac-r80)"></i>80% range'
+              '<i style="width:22px;height:8px;border-radius:4px;background:var(--ac-r95)"></i>95% range'
+              '<i style="width:10px;height:10px;border-radius:50%;background:var(--ac-orange)"></i>median'
+              '<i style="height:14px;border-left:2px dashed var(--ac-now)"></i>current price</div>')
     return f'<div class="ac-days">{"".join(rows)}</div>{legend}'
 
 
@@ -511,7 +538,8 @@ def page_analyst() -> None:
 
 # ------------------------------------------------------------------ navigation + sidebar
 ASSETS = Path(__file__).parent / "assets"
-st.logo(str(ASSETS / "logo.svg"), size="large", link=REPO, icon_image=str(ASSETS / "icon.svg"))
+_sfx = "_light" if _mode == "light" else ""
+st.logo(str(ASSETS / f"logo{_sfx}.svg"), size="large", link=REPO, icon_image=str(ASSETS / f"icon{_sfx}.svg"))
 nav = st.navigation({
     "Forecast": [st.Page(page_outlook, title="7-day outlook", icon=":material/insights:", default=True),
                  st.Page(page_intraday, title="Next 24 hours", icon=":material/schedule:", url_path="next-24h")],

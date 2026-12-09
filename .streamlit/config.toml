@@ -1,17 +1,32 @@
-# Dashboard look: one deliberate dark theme. Values are the dark steps of the
-# validated palette also used by the charts (alphacast.viz.charts.DARK).
+# Dashboard look: a light and a dark mode, picked from the visitor's system setting
+# (viewers can override it in the app menu: Settings > Theme). Values are the light
+# and dark steps of the validated palette also used by the charts
+# (alphacast.viz.charts.LIGHT / DARK). No `base` here: setting one would pin a mode.
 [theme]
-base = "dark"
+showWidgetBorder = true
+baseRadius = "medium"
+
+[theme.light]
+primaryColor = "#257de0"
+backgroundColor = "#f9f9f9"
+secondaryBackgroundColor = "#efefef"
+textColor = "#191919"
+borderColor = "#e0e0e0"
+linkColor = "#1b65c0"
+
+[theme.light.sidebar]
+backgroundColor = "#f1f1f1"
+secondaryBackgroundColor = "#e6e6e6"
+
+[theme.dark]
 primaryColor = "#338ced"
 backgroundColor = "#0b0b0b"
 secondaryBackgroundColor = "#191919"
 textColor = "#efefef"
 borderColor = "#2a2a2a"
 linkColor = "#6aabf1"
-showWidgetBorder = true
-baseRadius = "medium"
 
-[theme.sidebar]
+[theme.dark.sidebar]
 backgroundColor = "#121212"
 secondaryBackgroundColor = "#1f1f1f"
 

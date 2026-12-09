@@ -2,8 +2,8 @@
 
 Palette: validated reference categorical order (blue, orange, aqua, yellow,
 magenta, ...), blue<->red diverging pair with a gray midpoint, one-hue
-sequential. Two selected modes: LIGHT (the static report) and DARK (the
-dashboard), the same hues stepped for each surface. Rules followed: one y-axis
+sequential. Two selected modes: LIGHT (the static report, and the dashboard
+in light mode) and DARK, the same hues stepped for each surface. Rules followed: one y-axis
 per chart, thin marks, recessive grid, direct labels only where they matter,
 hover on every chart.
 """
@@ -11,6 +11,7 @@ hover on every chart.
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -57,21 +58,22 @@ DARK = Theme("dark", ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0
              text="#efefef", text2="#9c9c9c", grid="#303030", axis="#474747", surface="#191919",
              paper="rgba(0,0,0,0)", hover_bg="#262626",
              font='"Source Sans", "Source Sans Pro", system-ui, -apple-system, "Segoe UI", sans-serif')
-_T = LIGHT
+# The active theme is per context (per thread), not per process: the dashboard
+# serves sessions in light and dark mode at the same time, each on its own thread.
+_ACTIVE: ContextVar[Theme] = ContextVar("alphacast_chart_theme", default=LIGHT)
 
 
 def use_theme(theme: Theme | str) -> None:
-    """Switch every chart built afterwards to ``theme`` ("light" or "dark")."""
-    global _T
-    _T = theme if isinstance(theme, Theme) else {"light": LIGHT, "dark": DARK}[theme]
+    """Switch every chart built afterwards (in this context) to ``theme`` ("light" or "dark")."""
+    _ACTIVE.set(theme if isinstance(theme, Theme) else {"light": LIGHT, "dark": DARK}[theme])
 
 
 def theme() -> Theme:
-    return _T
+    return _ACTIVE.get()
 
 
 def _layout(fig: go.Figure, title: str | None, height: int = 380, **kw) -> go.Figure:
-    t = _T
+    t = theme()
     fig.update_layout(
         title=dict(text=title, x=0, xanchor="left", xref="paper", font=dict(size=15, color=t.text)) if title else None,
         height=height, paper_bgcolor=t.paper, plot_bgcolor=t.paper,
@@ -89,13 +91,13 @@ def _layout(fig: go.Figure, title: str | None, height: int = 380, **kw) -> go.Fi
 def _legend_top(fig: go.Figure, top: int = 80) -> go.Figure:
     fig.update_layout(showlegend=True, margin=dict(t=top),
                       legend=dict(orientation="h", y=1.0, x=1, xanchor="right", yanchor="bottom",
-                                  font=dict(color=_T.text2), bgcolor="rgba(0,0,0,0)"))
+                                  font=dict(color=theme().text2), bgcolor="rgba(0,0,0,0)"))
     return fig
 
 
 def price_history(daily: pd.DataFrame, regimes: list[dict], title: str | None = "Alpha price with protocol regime changes"
                   ) -> go.Figure:
-    t = _T
+    t = theme()
     fig = go.Figure(go.Scatter(x=daily["date"], y=daily["close"], mode="lines", line=dict(color=t.blue, width=2),
                                name="Close", hovertemplate="%{y:.5f} TAO<extra></extra>"))
     for r in regimes:
@@ -112,7 +114,7 @@ def price_history(daily: pd.DataFrame, regimes: list[dict], title: str | None = 
 
 def net_flow(daily: pd.DataFrame,
              title: str | None = "Net TAO flow into the pool: blue = net staking, red = net unstaking") -> go.Figure:
-    t = _T
+    t = theme()
     d = daily.dropna(subset=["net_tao_flow"])
     colors = np.where(d["net_tao_flow"] >= 0, t.blue, t.red)
     fig = go.Figure(go.Bar(x=d["date"], y=d["net_tao_flow"], marker=dict(color=colors, line_width=0),
@@ -124,7 +126,7 @@ def net_flow(daily: pd.DataFrame,
 
 def forecast_fan(daily: pd.DataFrame, fc: pd.DataFrame, lookback: int = 45,
                  title: str | None = "Stacked-ensemble forecast with conformal 80% / 95% intervals") -> go.Figure:
-    t = _T
+    t = theme()
     hist = daily.tail(lookback)
     f = fc.sort_values("horizon")
     x0 = pd.Timestamp(f["asof_date"].iloc[0])
@@ -151,7 +153,7 @@ def forecast_fan(daily: pd.DataFrame, fc: pd.DataFrame, lookback: int = 45,
 
 def leaderboard(metrics: pd.DataFrame,
                 title: str | None = "Walk-forward leaderboard (orange = stacked ensemble)") -> go.Figure:
-    t = _T
+    t = theme()
     reg = metrics[metrics["kind"] == "regressor"]
     hs = sorted(reg["horizon"].unique())
     fig = make_subplots(rows=1, cols=len(hs), shared_yaxes=True, subplot_titles=[f"{h}-day horizon" for h in hs])
@@ -173,7 +175,7 @@ def leaderboard(metrics: pd.DataFrame,
 
 def stack_weights(fc: pd.DataFrame,
                   title: str | None = "Stack weights (sum < 1 = shrinkage toward the random walk)") -> go.Figure:
-    t = _T
+    t = theme()
     rows = [{"horizon": int(r.horizon), "model": m, "weight": w}
             for r in fc.itertuples() for m, w in json.loads(r.stack_weights).items()]
     w = pd.DataFrame(rows)
@@ -196,7 +198,7 @@ def stack_weights(fc: pd.DataFrame,
 
 
 def feature_importance(imp: pd.DataFrame, horizon: int, top: int = 15, title: str | None = "") -> go.Figure:
-    t = _T
+    t = theme()
     g = imp[imp["horizon"] == horizon].nlargest(top, "gain").iloc[::-1]
     fig = go.Figure(go.Bar(y=g["feature"], x=g["gain"], orientation="h", marker=dict(color=t.blue, line_width=0),
                            hovertemplate="%{y}: %{x:.4f}<extra></extra>"))
@@ -207,7 +209,7 @@ def feature_importance(imp: pd.DataFrame, horizon: int, top: int = 15, title: st
 
 
 def selling(summary: dict, title: str | None = "") -> go.Figure:
-    t = _T
+    t = theme()
     s = pd.Series(summary["vs_sell_daily_pct"]).drop("sell_daily")
     colors = np.where(s >= 0, t.blue, t.red)
     fig = go.Figure(go.Bar(y=s.index, x=s.values, orientation="h", marker=dict(color=colors, line_width=0),
@@ -224,7 +226,7 @@ def selling(summary: dict, title: str | None = "") -> go.Figure:
 
 def rank_gate(daily: pd.DataFrame,
               title: str | None = "Emission-share rank among all subnets (lower is better)") -> go.Figure | None:
-    t = _T
+    t = theme()
     if "net_rank" not in daily or daily["net_rank"].isna().all():
         return None
     d = daily.dropna(subset=["net_rank"])
@@ -238,7 +240,7 @@ def rank_gate(daily: pd.DataFrame,
 
 def oof_lines(oof: pd.DataFrame, title: str | None = None) -> go.Figure:
     """Out-of-sample prediction vs outcome (log returns) for one model and horizon."""
-    t = _T
+    t = theme()
     fig = go.Figure()
     fig.add_hline(y=0, line=dict(color=t.axis, width=1))
     fig.add_trace(go.Scatter(x=oof.index, y=oof["y_true"], mode="lines", name="Actual return",
@@ -261,13 +263,13 @@ PROB_LABELS = {"combo_crps": "Combined (headline)", "combo_recal": "Combined + r
 
 
 def _prob_color(model: str) -> str:
-    return _T.series[PROB_MODELS.index(model)] if model in PROB_MODELS else _T.axis
+    return theme().series[PROB_MODELS.index(model)] if model in PROB_MODELS else theme().axis
 
 
 def distribution_fan(daily: pd.DataFrame, pfc: pd.DataFrame, lookback: int = 60,
                      title: str | None = "7-day distribution forecast (CRPS-weighted model combination)") -> go.Figure:
     """Daily path forecast: median with 50% / 80% / 95% bands, plus recent history."""
-    t = _T
+    t = theme()
     f = pfc[pfc["freq"] == "1d"].sort_values("horizon")
     hist = daily.tail(lookback)
     x0 = pd.Timestamp(f["asof"].iloc[0])
@@ -303,7 +305,7 @@ def distribution_fan(daily: pd.DataFrame, pfc: pd.DataFrame, lookback: int = 60,
 
 def crps_skill(metrics: pd.DataFrame, freq: str = "1d", title: str | None = "") -> go.Figure:
     """CRPS skill vs the random-walk baseline by horizon, one line per model."""
-    t = _T
+    t = theme()
     m = metrics[(metrics["freq"] == freq) & (metrics["model"] != "rw_historical")]
     unit = "day" if freq == "1d" else "×4h bar"
     fig = go.Figure()
@@ -331,7 +333,7 @@ def crps_skill(metrics: pd.DataFrame, freq: str = "1d", title: str | None = "") 
 def calibration(calib: pd.DataFrame, freq: str, horizon: int,
                 models=("combo_crps", "rw_historical"), title: str | None = "") -> go.Figure:
     """Reliability diagram: share of outcomes below each forecast quantile vs its nominal level."""
-    t = _T
+    t = theme()
     c = calib[(calib["freq"] == freq) & (calib["horizon"] == horizon)]
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(color=t.axis, width=1, dash="dot"),
