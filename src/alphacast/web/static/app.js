@@ -70,7 +70,7 @@
   const leaning = (p) => p >= 0.56 ? "tilted upward" : p <= 0.44 ? "tilted downward" : "a toss-up: a rise and a fall are about equally likely";
   const whenD = (h) => (h === 1 ? "1 day ahead" : `${h} days ahead`);
 
-  // ------------------------------------------------------------------ live chain data (live.js reads the pool every minute)
+  // ------------------------------------------------------------------ live chain data (live.js reads the pool every block, ~12 s)
   const LIVE = window.ACLive || null;
   const lstatus = () => (LIVE ? LIVE.status : "offline");
   const lv = () => (LIVE && LIVE.state && (LIVE.status === "live" || LIVE.status === "stale") ? LIVE.state : null);
@@ -96,6 +96,42 @@
   const nextRow = (f, t) => f.find((r) => closeT(T(r.target)) > t);
   const dataTo = () => `end of ${dLong(T(D.meta.asof))}`;
   const updated = () => (D.meta.made ? ` · updated ${agoEl(T(D.meta.made))}` : "");
+  // countdown to the next scheduled forecast run (forecast.yml: daily at 00:23 UTC)
+  function until(t) {
+    let s = Math.round((t - Date.now()) / 1000);
+    if (s <= 0) return "due now";
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    s %= 60;
+    return `in ${h ? `${h}h ` : ""}${String(m).padStart(h ? 2 : 1, "0")}m ${String(s).padStart(2, "0")}s`;
+  }
+  const untilEl = (t) => `<span class="tnum" data-until="${t}">${until(t)}</span>`;
+  function nextRun() {
+    const base = D.meta.made ? T(D.meta.made) : Date.now();
+    let t = Math.floor(base / DAY) * DAY + 23 * 60000;
+    while (t <= base) t += DAY;
+    return t;
+  }
+  // a number that follows the chain: when it changes, it counts to the new value and flashes (animateTicks)
+  const TICK_FMT = { tau: (v) => tau(v), block: (v) => `#${num(Math.round(v))}`, usd: (v) => `$${v.toFixed(v < 10 ? 3 : 2)}` };
+  const tickEl = (key, v, fmt) => `<span data-tick="${key}" data-v="${v}" data-fmt="${fmt}">${TICK_FMT[fmt](v)}</span>`;
+  const tickPrev = {};
+  const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function animateTicks() {
+    document.querySelectorAll("[data-tick]").forEach((e) => {
+      const k = e.dataset.tick, v = +e.dataset.v, prev = tickPrev[k], fmt = TICK_FMT[e.dataset.fmt];
+      tickPrev[k] = v;
+      if (prev === undefined || fmt(prev) === fmt(v)) return;
+      e.classList.add("tick", v > prev ? "up" : "down");
+      if (reduceMotion()) return;
+      const t0 = performance.now(), dur = 700;
+      const step = (now) => {
+        const a = Math.min(1, (now - t0) / dur);
+        e.textContent = fmt(prev + (v - prev) * (1 - (1 - a) ** 3));
+        if (a < 1 && e.isConnected) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
 
   // ------------------------------------------------------------------ islands (re-renderable parts of a page)
   let islands = {};
@@ -128,13 +164,13 @@
       + ` the 80% range for ${dShort(T(r.target))}` : "";
     return `<div class="stat" data-live="hero"><div class="l"><span class="live ${lstatus() === "live" ? "pulsing" : "off"}">Price now</span>
       <small>Block #${num(s.block)} · ${agoEl(ltime(s))}${where ? `<br>${sgn(chg(s.price, c0))} since the forecast, ${where}` : ""}</small></div>
-      <div class="r">${tau(s.price)}</div></div>`;
+      <div class="r">${tickEl("hero-price", s.price, "tau")}</div></div>`;
   }
   function priceKpi(kind) {
     const s = lv(), tag = `data-live="${kind}"`;
     if (s) {
       const c = chg24(s);
-      return kpi("Price now", tau(s.price), `${c !== null ? `${pill(c)} over 24 hours · ` : ""}block #${num(s.block)}, ${agoEl(ltime(s))}`, "coins", true, tag);
+      return kpi("Price now", tickEl(`${kind}-price`, s.price, "tau"), `${c !== null ? `${pill(c)} over 24 hours · ` : ""}block #${num(s.block)}, ${agoEl(ltime(s))}`, "coins", true, tag);
     }
     if (kind === "kpi-hist") {
       const d = D.daily, n = d.date.length, c30 = d.close[Math.max(0, n - 31)];
@@ -143,7 +179,59 @@
     const f = D.forecast["4h"], t0 = T(f[0].asof);
     return kpi("Price at forecast time", tau(f[0].last), `${dLong(t0)}, ${hhmm(t0)} UTC`, "coins", true, tag);
   }
-  const LIVE_PARTS = { hero: heroStat, "kpi-hist": priceKpi, "kpi-intra": priceKpi };
+
+  // ------------------------------------------------------------------ live market: the pool over the last 24 hours
+  function lmHead() {
+    const s = lv();
+    if (!s) return '<div data-live="lm-head"></div>';
+    const c = chg24(s);
+    return `<div data-live="lm-head"><div class="lm-head"><div class="lm-price">${tickEl("lm-price", s.price, "tau")}</div>
+      ${c !== null ? `${pill(c)}<span style="font-size:12.5px;color:var(--text-3)">over 24 hours</span>` : ""}</div>
+      <div class="lm-meta"><span class="live ${lstatus() === "live" ? "pulsing" : "off"}"></span> Block ${tickEl("lm-block", s.block, "block")} · ${agoEl(ltime(s))}</div></div>`;
+  }
+  function lmSide() {
+    const s = lv();
+    if (!s) return '<div class="lm-side" data-live="lm-side"></div>';
+    const st = (l, sub, r) => `<div class="stat"><div class="l">${l}${sub ? `<small>${sub}</small>` : ""}</div><div class="r">${r}</div></div>`;
+    const H = (LIVE.history || []).filter((p) => p.time >= ltime(s) - DAY);
+    const hrs = H.length > 1 ? (H[H.length - 1].time - H[0].time) / 3600000 : 0;
+    const win = hrs >= 23 ? "24 h" : hrs >= 1 ? `${Math.round(hrs)} h` : `${Math.max(1, Math.round(hrs * 60))} min`;
+    const ps = [...H.map((p) => p.price), s.price];
+    return `<div class="lm-side" data-live="lm-side">
+      ${H.length > 1 ? st(`High · ${win}`, "", tau(Math.max(...ps))) + st(`Low · ${win}`, "", tau(Math.min(...ps))) : ""}
+      ${s.vol24 !== null && s.vol24 >= 0 ? st("Volume · 24 h", "TAO traded through the pool", `${num(s.vol24)} τ`) : ""}
+      ${st("Pool depth", `and ${num(s.alphaIn)} alpha`, `${num(s.taoIn)} τ`)}
+      ${s.moving ? st("Moving price", "the chain's smoothed price", tau(s.moving)) : ""}
+      ${s.usd ? st("TAO in US dollars", s.usd24 !== null && s.usd24 !== undefined ? `${sgn(s.usd24)} over 24 hours` : "", `$${num(s.usd, 2)}`) : ""}
+    </div>`;
+  }
+  function lmSpec() {
+    const s = lv(), P = AC.palette(), up = upColor(), ref = snap();
+    const H = LIVE.history.filter((p) => p.time >= ltime(s) - DAY), xs = H.map((p) => p.time), ys = H.map((p) => p.price);
+    return {
+      height: 270, right: 16, label: "SN61 pool price over the last 24 hours",
+      x: { type: "time" }, y: { fmt: axisNum, title: "TAO per alpha", n: 4 },
+      series: [{ name: "price", x: xs, y: ys, color: P.blue, width: 2, area: 0.08 },
+        { name: "now", x: xs.slice(-1), y: ys.slice(-1), color: up, markers: true, r: 5, pulse: true }],
+      hlines: [{ y: ref, label: `close of ${dLong(T(D.meta.asof))}` }],
+      hoverX: xs,
+      tooltip: (i, t) => ({ title: `${dShort(t)}, ${hhmm(t)} UTC`, rows: [{ color: P.blue, label: "Price", value: tau(ys[i]) },
+        { label: `vs close of ${dShort(T(D.meta.asof))}`, value: sgn(chg(ys[i], ref)) }], note: `Block #${num(H[i].block)}` }),
+    };
+  }
+  function liveMarket(el) {
+    const s = lv(), head = cardH("Live market", "The SN61 pool, read from the chain in your browser. A new point arrives with every block, about every 12 seconds.");
+    if (!s) {
+      el.innerHTML = head + (lstatus() === "offline"
+        ? '<p class="lm-meta">The chain could not be reached from this browser, so live prices are off. Everything else on this page still works.</p>'
+        : '<div class="skel">Reading the pool from the chain…</div>');
+      return;
+    }
+    const enough = LIVE.history.filter((p) => p.time >= ltime(s) - DAY).length >= 3;
+    el.innerHTML = `${head}<div class="lm"><div>${lmHead()}${enough ? '<div class="ch"></div>' : '<div class="skel" style="height:270px">Loading the last 24 hours…</div>'}</div>${lmSide()}</div>`;
+    if (enough) { const c = AC.xy($(".ch", el), lmSpec()); liveHooks["isl-lm"] = () => c && c.update(lmSpec()); }
+  }
+  const LIVE_PARTS = { hero: heroStat, "kpi-hist": priceKpi, "kpi-intra": priceKpi, "lm-head": lmHead, "lm-side": lmSide };
 
   function rangeTable(rows, freq) {
     const lo0 = Math.min(...rows.map((r) => q(r, 0.025))), hi0 = Math.max(...rows.map((r) => q(r, 0.975)));
@@ -256,17 +344,18 @@
       const hx = dd.date.slice(n - k).map((d) => closeT(dayT(d))), hy = dd.close.slice(n - k);
       const x0 = closeT(T(f[0].asof)), fx = [x0, ...f.map((r) => closeT(T(r.target)))];
       const band = (a, b, alpha) => ({ x: fx, lo: [c0, ...f.map((r) => q(r, a))], hi: [c0, ...f.map((r) => q(r, b))], alpha });
+      const mk = () => {
       const s = lv(), tl = s && ltime(s), up = upColor();
       const hoverX = [...hx, ...fx.slice(1), ...(s ? [tl] : [])];
       const lastX = Math.max(fx[fx.length - 1], tl || 0);
-      AC.xy($(".ch", el), {
+      return {
         height: 420, right: 118, label: "Price history and 7-day forecast fan",
         x: { type: "time", min: hx[0], max: lastX + Math.max(1, k / 40) * DAY },
         y: { fmt: axisNum, title: "TAO per alpha", n: 5 },
         bands: [band(0.025, 0.975, 0.14), band(0.1, 0.9, 0.26), band(0.25, 0.75, 0.45)],
         series: [{ name: "actual", x: hx, y: hy, color: AC.palette().blue, width: 2 },
           { name: "median", x: fx, y: [c0, ...f.map((r) => r.median)], color: AC.palette().orange, width: 2, markers: true, r: 3.5 },
-          ...(s ? [{ name: "live", x: [tl], y: [s.price], color: up, markers: true, r: 5.5 }] : [])],
+          ...(s ? [{ name: "live", x: [tl], y: [s.price], color: up, markers: true, r: 5.5, pulse: true }] : [])],
         vlines: s ? [{ x: tl, label: "now" }] : [],
         endLabels: [{ y: q(r7, 0.9), text: `90th ${q(r7, 0.9).toFixed(5)}` }, { y: r7.median, text: `median ${r7.median.toFixed(5)}`, bold: true },
           { y: q(r7, 0.1), text: `10th ${q(r7, 0.1).toFixed(5)}` }],
@@ -287,7 +376,10 @@
             { label: "95% range", value: `${q(r, 0.025).toFixed(5)} – ${q(r, 0.975).toFixed(5)}` },
             { label: "Chance up", value: pct(r.p_up) }] };
         },
-      });
+      };
+      };
+      const chart = AC.xy($(".ch", el), mk());
+      liveHooks["isl-fan"] = () => chart && chart.update(mk());
     };
 
     const lvls = [0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.975];
@@ -305,9 +397,10 @@
 
     return `<div class="view">${head("7-day <em>outlook</em>",
       "Where the SN61 alpha price is likely to be over the next week, shown as ranges rather than a single guess. Built from on-chain pool data and tested day by day without look-ahead.",
-      [`Data to <b>${dataTo()}</b>${updated()}`, `<b>${nModels}</b> models combined`,
+      [`Data to <b>${dataTo()}</b>${updated()}`, `Next update ${untilEl(nextRun())}`, `<b>${nModels}</b> models combined`,
         ...(D.meta.n_oos ? [`Backtested on <b>${D.meta.n_oos}</b> out-of-sample days`] : [])])}
       ${hero}
+      <div class="card">${island("isl-lm", liveMarket)}</div>
       ${sec("The week ahead", "Median forecast and the range the price should land in, for each of the next 7 days.")}
       <div class="card">${rangeTable(f, "1d")}</div>
       <div class="card">${island("isl-fan", fan)}</div>
@@ -335,7 +428,8 @@
       ${callout("Next 24 hours", `By <b>${dShort(T(last.target))}, ${hhmm(T(last.target))} UTC</b> the price should most likely sit between
         <b>${tau(q(last, 0.1), 5)}</b> and <b>${tau(q(last, 0.9), 5)}</b> (80% range, ${sgn(chg(q(last, 0.1), c0))} to ${sgn(chg(q(last, 0.9), c0))}).`,
         "Built on 4-hour bars. Best used as a guide to how much the price may swing, not to which way it will go.", "clock")}
-      <div class="grid g4" style="margin-top:18px">${priceKpi("kpi-intra")}${cards}</div>
+      <div class="card">${island("isl-lm", liveMarket)}</div>
+      <div class="grid g4">${priceKpi("kpi-intra")}${cards}</div>
       ${sec("Range by horizon")}
       <div class="card">${rangeTable(f, "4h")}</div>
       ${sec("How reliable the intraday ranges have been", "Out-of-sample scores of the headline intraday forecast.")}
@@ -622,47 +716,70 @@
     const badge = s ? `<span class="live ${st === "live" ? "pulsing" : "off"}">${st === "live" ? "Live" : "Delayed"}</span>`
       : st === "loading" ? '<span class="live wait">Connecting</span>' : `<span class="live off">Snapshot</span>`;
     $("#pulse").innerHTML = `<div class="k"><span>SN${D.meta.netuid} alpha · TAO</span>${badge}</div>
-      <div class="v">${tau(p)}${c !== null ? pill(c) : ""}</div>
+      <div class="v">${s ? tickEl("side-price", p, "tau") : tau(p)}${c !== null ? pill(c) : ""}</div>
       <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : `Close of ${dLong(asof)}`}</div>
       <div class="spark" id="spark"></div>
       ${s && s.usd ? row("In US dollars", `$${(p * s.usd).toFixed(p * s.usd < 10 ? 3 : 2)}`, `At ${s.usd.toLocaleString("en-US")} USD per TAO (CoinGecko)`) : ""}
       ${s ? row("Pool depth", `${num(s.taoIn)} τ`, "TAO held in the subnet's liquidity pool") : ""}
       ${r7 ? row("In 7 days", `${tau(r7.median)} ${pill(chg(r7.median, p))}`, "Median forecast for the last day of the outlook, vs the price shown above")
         + row("80% range", `${q(r7, 0.1).toFixed(5)} – ${q(r7, 0.9).toFixed(5)}`) : ""}`;
-    AC.spark($("#spark"), s ? [...d.close.slice(n - 44), p] : d.close.slice(n - 45));
+    AC.spark($("#spark"), s ? [...d.close.slice(n - 44), p] : d.close.slice(n - 45), s ? { pulse: st === "live", dot: upColor() } : {});
   }
   // top-bar status: which block the numbers come from, and how long ago
   function chip() {
     const s = lv(), st = lstatus(), asof = T(D.meta.asof), el = $("#asof-chip"), err = LIVE && LIVE.error;
-    if (s && st === "live") el.innerHTML = `<span class="live pulsing"></span>Live · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
+    if (s && st === "live") el.innerHTML = `<span class="live pulsing"></span>Live · block <b>${tickEl("chip-block", s.block, "block")}</b> · ${agoEl(ltime(s))}`;
     else if (s) el.innerHTML = `<span class="live off"></span>Delayed · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
     else if (st === "loading") el.innerHTML = '<span class="live wait"></span>Reading the chain…';
     else el.innerHTML = `<span class="live off"></span>Snapshot · data to <b>${dataTo()}</b>`;
-    el.title = s ? `SN${D.meta.netuid} pool read from the Bittensor chain; refreshes every minute${err ? `. Last attempt failed: ${err}` : ""}`
+    el.title = s ? `SN${D.meta.netuid} pool read from the Bittensor chain; refreshes every block (about 12 s)${err ? `. Last attempt failed: ${err}` : ""}`
       : err ? `The chain could not be reached (${err}); showing the snapshot the forecast was made from.` : "";
   }
-  // a live update: repaint the shell and the live parts of the page; redraw charts that plot the live point
-  let liveKey = "";
-  function paintLive() {
-    if (!D) return;
-    pulse(); chip();
-    document.querySelectorAll("[data-live]").forEach((e) => { const fn = LIVE_PARTS[e.dataset.live]; if (fn) e.outerHTML = fn(e.dataset.live); });
-    const s = lv(), key = s ? `${s.block}` : lstatus();
-    if (key === liveKey) return;
-    liveKey = key;
-    ["isl-fan", "isl-hist"].forEach((id) => { if (document.getElementById(id)) runIsland(id); });
+  // A live update. Every block: repaint the shell and the [data-live] parts, update the live charts in place
+  // (liveHooks: no re-render, so a tooltip survives) and count the changed numbers. When the status changes
+  // or the 24-hour history arrives, re-render the islands that depend on it.
+  let liveHooks = {};
+  const LIVE_ISLANDS = ["isl-lm", "isl-fan", "isl-hist"];
+  function rerun(id, animate) {
+    if (!document.getElementById(id)) return;
+    AC.quiet = !animate;
+    try { runIsland(id); } finally { AC.quiet = false; }
   }
-  setInterval(() => document.querySelectorAll("[data-ago]").forEach((e) => { e.textContent = ago(+e.dataset.ago); }), 1000);
+  function paintLive(L) {
+    if (!D) return;
+    const ch = (L && L.changed) || {};
+    AC.quiet = true;
+    try {
+      pulse(); chip();
+      document.querySelectorAll("[data-live]").forEach((e) => { const fn = LIVE_PARTS[e.dataset.live]; if (fn) e.outerHTML = fn(e.dataset.live); });
+    } finally { AC.quiet = false; }
+    if (ch.status) LIVE_ISLANDS.forEach((id) => rerun(id, id === "isl-lm"));
+    else if (ch.history) rerun("isl-lm", true);
+    else if (ch.block || ch.point) {
+      ["isl-lm", "isl-fan"].forEach((id) => {
+        if (!document.getElementById(id)) return;
+        if (liveHooks[id]) liveHooks[id](); else rerun(id, false);
+      });
+    }
+    if (ch.block) { const c = $("#asof-chip"); c.classList.remove("beat"); void c.offsetWidth; c.classList.add("beat"); }
+    animateTicks();
+  }
+  setInterval(() => {
+    document.querySelectorAll("[data-ago]").forEach((e) => { e.textContent = ago(+e.dataset.ago); });
+    document.querySelectorAll("[data-until]").forEach((e) => { e.textContent = until(+e.dataset.until); });
+  }, 1000);
 
   function route() {
     const id = (location.hash.replace(/^#\/?/, "").split("?")[0] || "").replace(/\/$/, "");
     const r = ROUTES.find((x) => x.id === id) || ROUTES[0];
     islands = {};
+    liveHooks = {};
     AC.hideTip();
     $("#view").innerHTML = r.render();
     Object.keys(islands).forEach(runIsland);
     AC.gc();
     document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.route === r.id));
+    animateTicks();
     $("#crumb-page").textContent = r.title;
     document.title = `${r.title} · alphacast`;
     $("#app").classList.remove("nav-open");
@@ -675,7 +792,10 @@
     $("#theme").title = t === "dark" ? "Switch to light mode" : "Switch to dark mode";
     requestAnimationFrame(() => {
       AC.redrawAll();
-      if (D && lv()) ["isl-fan", "isl-hist"].forEach((id) => { if (document.getElementById(id)) runIsland(id); });
+      if (D && lv()) {
+        LIVE_ISLANDS.forEach((id) => rerun(id, false));
+        AC.quiet = true; try { pulse(); } finally { AC.quiet = false; }
+      }
     });
   }
   function csv() {

@@ -122,7 +122,11 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .topbar .crumb b { color: var(--text); font-weight: 600; white-space: nowrap; }
 .topbar .sp { flex: 1; }
 .content { width: 100%; max-width: 1240px; margin: 0 auto; padding: 38px 40px 40px; flex: 1; }
-.view { animation: rise .45s var(--ease) both; }
+/* a page opens with its sections rising in, one after another */
+.view > * { animation: rise .5s var(--ease) both; }
+.view > *:nth-child(2) { animation-delay: .05s; } .view > *:nth-child(3) { animation-delay: .1s; }
+.view > *:nth-child(4) { animation-delay: .15s; } .view > *:nth-child(5) { animation-delay: .2s; }
+.view > *:nth-child(6) { animation-delay: .25s; } .view > *:nth-child(n+7) { animation-delay: .3s; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* ------------------------------------------------------------------ sidebar */
@@ -487,4 +491,49 @@ pre.json { margin: 0; max-height: 360px; overflow: auto; font-size: 12px; line-h
   .topbar .hide-sm { display: none; }
 }
 @media (max-width: 560px) { .g4 { grid-template-columns: 1fr; } }
+/* ------------------------------------------------------------------ motion driven by data
+   Every hidden starting state lives inside a keyframe, so with reduced motion (animations off) all
+   marks are simply shown. */
+.ac-anim .ac-line { stroke-dasharray: 1; animation: acdraw 1.3s var(--ease) .1s both; }
+.ac-anim .ac-fade { animation: acfade .9s ease-out .3s both; }
+.ac-anim .ac-pop { transform-box: fill-box; transform-origin: center; animation: acpop .45s var(--ease) .9s both; }
+.ac-anim .ac-grow { transform-box: fill-box; transform-origin: 50% 100%; animation: acgrowy .7s var(--ease) both; }
+.ac-anim .ac-grow.neg { transform-origin: 50% 0; }
+.ac-anim .ac-growx { transform-box: fill-box; transform-origin: 0 50%; animation: acgrowx .8s var(--ease) both; }
+.ac-anim .ac-growx.neg { transform-origin: 100% 50%; }
+.ac-pulse { opacity: 0; pointer-events: none; transform-box: fill-box; transform-origin: center; animation: acping 2.2s ease-out infinite; }
+@keyframes acdraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes acfade { from { opacity: 0; } }
+@keyframes acpop { from { transform: scale(0); } }
+@keyframes acgrowy { from { transform: scaleY(0); } }
+@keyframes acgrowx { from { transform: scaleX(0); } }
+@keyframes acping { from { transform: scale(1); opacity: .55; } to { transform: scale(3.6); opacity: 0; } }
+
+/* a number that just changed flashes green (up) or red (down) while it counts to its new value */
+.tick { border-radius: 6px; padding: 0 3px; margin: 0 -3px; font-variant-numeric: tabular-nums; }
+.tick.up { animation: flashup 1.4s ease-out; }
+.tick.down { animation: flashdown 1.4s ease-out; }
+@keyframes flashup { from { background: var(--up-bg); color: var(--up); } }
+@keyframes flashdown { from { background: var(--down-bg); color: var(--down); } }
+/* the status chip beats once per new block */
+.chip.beat { animation: beat 1s ease-out; }
+@keyframes beat { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--up) 45%, transparent); } to { box-shadow: 0 0 0 8px transparent; } }
+
+/* live market card */
+.lm { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 28px; }
+.lm-side { border-left: 1px solid var(--line); padding-left: 26px; display: flex; flex-direction: column; justify-content: center; }
+.lm-side .stat { padding: 10px 0; }
+.lm-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lm-price { font-family: var(--font-display); font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.lm-price small { font-size: .6em; color: var(--text-3); font-weight: 600; margin-right: 1px; }
+.lm-meta { font-size: 12.5px; color: var(--text-3); margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+.skel { height: 300px; border-radius: 12px; display: grid; place-items: center; color: var(--text-3); font-size: 13px;
+        background: linear-gradient(100deg, var(--flat-bg) 30%, color-mix(in srgb, var(--flat-bg) 30%, transparent) 50%, var(--flat-bg) 70%);
+        background-size: 250% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+@media (max-width: 980px) {
+  .lm { grid-template-columns: 1fr; }
+  .lm-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -65,6 +65,15 @@
   const DAY = 864e5;
   function timeTicks(t0, t1, width) {
     const want = Math.max(2, Math.floor(width / 96)), spanD = (t1 - t0) / DAY;
+    const hStep = spanD <= 3 && [1, 2, 3, 4, 6, 12].find((s) => (spanD * 24) / s <= want);
+    if (hStep) {  // hours (UTC); midnight shows the date
+      const H = 3600000, out = [];
+      for (let t = Math.ceil(t0 / (hStep * H)) * hStep * H; t <= t1; t += hStep * H) {
+        const d = new Date(t);
+        out.push({ t, label: d.getUTCHours() ? `${String(d.getUTCHours()).padStart(2, "0")}:00` : fmtDay(t) });
+      }
+      return out;
+    }
     const dayStep = [1, 2, 7, 14].find((s) => spanD / s <= want);
     if (dayStep) {
       const out = [], s0 = Math.ceil(t0 / (dayStep * DAY)) * dayStep * DAY;
@@ -116,16 +125,21 @@
       if (c && Math.abs((c.w || 0) - e.contentRect.width) > 2) { c.w = e.contentRect.width; draw(c); }
     }
   });
+  // Motion: a chart animates in on its first draw only (lines draw, bands fade, bars grow); redraws on
+  // resize, theme change or live data are static. Set AC.quiet = true around a mount to skip it.
+  AC.quiet = false;
   function draw(c) {
     const w = c.el.clientWidth;
     if (!w) return;
     c.w = w;
     c.el.textContent = "";
+    c.el.classList.toggle("ac-anim", !!c.animate);
+    c.animate = false;
     c.render(c.el, w, palette(), c.spec);
   }
   function mount(el, spec, render) {
     if (!el) return null;
-    const c = { el, spec, render };
+    const c = { el, spec, render, animate: !AC.quiet };
     el.__ac = c; el.classList.add("chart");
     live.add(c); ro.observe(el); draw(c);
     return { update(next) { c.spec = { ...c.spec, ...next }; draw(c); }, spec: () => c.spec };
@@ -210,7 +224,7 @@
     for (const b of bands) {
       const pts = [], back = [];
       b.x.forEach((xv, i) => { if (finite(b.lo[i]) && finite(b.hi[i])) { pts.push(`${X(xv)},${Y(b.hi[i])}`); back.push(`${X(xv)},${Y(b.lo[i])}`); } });
-      el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: b.color || `rgba(${P.rgb}, ${b.alpha ?? 0.2})` }, plot);
+      el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: b.color || `rgba(${P.rgb}, ${b.alpha ?? 0.2})`, class: "ac-fade" }, plot);
     }
     // ---- vertical markers
     for (const v of spec.vlines || []) {
@@ -232,7 +246,7 @@
           if (!finite(v) || !inX(s.x[i])) return;
           const x = X(s.x[i]) - bw / 2, y = Y(v);
           el("rect", { x, y: Math.min(y, y0), width: bw, height: Math.max(0.5, Math.abs(y - y0)), rx: Math.min(2, bw / 2),
-            fill: v >= 0 ? (s.pos || P.blue) : (s.neg || P.red) }, plot);
+            fill: v >= 0 ? (s.pos || P.blue) : (s.neg || P.red), class: v >= 0 ? "ac-grow" : "ac-grow neg" }, plot);
         });
         continue;
       }
@@ -243,12 +257,16 @@
       });
       if (s.area) {
         const firstI = s.y.findIndex(finite), lastI = s.y.length - 1 - [...s.y].reverse().findIndex(finite);
-        el("path", { d: `${d}L${X(s.x[lastI])},${mT + ph}L${X(s.x[firstI])},${mT + ph}Z`, fill: `rgba(${P.rgb}, ${s.area})` }, plot);
+        el("path", { d: `${d}L${X(s.x[lastI])},${mT + ph}L${X(s.x[firstI])},${mT + ph}Z`, fill: `rgba(${P.rgb}, ${s.area})`, class: "ac-fade" }, plot);
       }
       el("path", { d, fill: "none", stroke: color, "stroke-width": s.width || 2, "stroke-linejoin": "round",
-        "stroke-linecap": "round", "stroke-dasharray": s.dash || null, opacity: s.opacity ?? 1 }, plot);
+        "stroke-linecap": "round", "stroke-dasharray": s.dash || null, opacity: s.opacity ?? 1,
+        pathLength: s.dash ? null : 1, class: s.dash ? null : "ac-line" }, plot);
       if (s.markers) s.y.forEach((v, i) => {
-        if (finite(v)) el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, stroke: P.surface, "stroke-width": 2 }, svg);
+        if (!finite(v)) return;
+        // a live point pulses: a ring that grows and fades behind the marker
+        if (s.pulse) el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, class: "ac-pulse" }, svg);
+        el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, stroke: P.surface, "stroke-width": 2, class: "ac-pop" }, svg);
       });
     }
     // ---- horizontal reference lines
@@ -320,7 +338,8 @@
       const yc = mT + i * rh + rh / 2, bh = Math.min(16, rh * 0.5), x1 = X(r.value);
       el("text", { x: mL - 12, y: yc + 4, "text-anchor": "end", "font-size": 12.5, fill: P.ink, "font-weight": r.bold ? 600 : 400 }, svg).textContent = r.label;
       const color = r.color || (r.value >= 0 ? P.blue : P.red);
-      el("rect", { x: Math.min(x0, x1), y: yc - bh / 2, width: Math.max(1, Math.abs(x1 - x0)), height: bh, rx: 4, fill: color }, svg);
+      el("rect", { x: Math.min(x0, x1), y: yc - bh / 2, width: Math.max(1, Math.abs(x1 - x0)), height: bh, rx: 4, fill: color,
+        class: r.value >= 0 ? "ac-growx" : "ac-growx neg", style: `animation-delay:${i * 40}ms` }, svg);
       const right = r.value >= 0;
       el("text", { x: right ? x1 + 7 : x1 - 7, y: yc + 4, "text-anchor": right ? "start" : "end", "font-size": 12, "font-weight": 600, fill: P.ink }, svg).textContent = fmt(r.value);
       const hit = el("rect", { x: 0, y: yc - rh / 2, width: W, height: rh, fill: "transparent" }, svg);
@@ -339,8 +358,10 @@
     const grad = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 }, el("defs", {}, svg));
     el("stop", { offset: "0%", "stop-color": `rgba(${P.rgb}, .28)` }, grad);
     el("stop", { offset: "100%", "stop-color": `rgba(${P.rgb}, 0)` }, grad);
-    el("path", { d: `${d}L${X(v.length - 1)},${H}L${X(0)},${H}Z`, fill: `url(#${gid})` }, svg);
-    el("path", { d, fill: "none", stroke: P.blue, "stroke-width": 1.75, "stroke-linejoin": "round" }, svg);
-    el("circle", { cx: X(v.length - 1), cy: Y(v[v.length - 1]), r: 3, fill: P.blue, stroke: P.surface, "stroke-width": 1.5 }, svg);
+    el("path", { d: `${d}L${X(v.length - 1)},${H}L${X(0)},${H}Z`, fill: `url(#${gid})`, class: "ac-fade" }, svg);
+    el("path", { d, fill: "none", stroke: P.blue, "stroke-width": 1.75, "stroke-linejoin": "round", pathLength: 1, class: "ac-line" }, svg);
+    const end = { cx: X(v.length - 1), cy: Y(v[v.length - 1]), r: 3, fill: spec.dot || P.blue };
+    if (spec.pulse) el("circle", { ...end, class: "ac-pulse" }, svg);
+    el("circle", { ...end, stroke: P.surface, "stroke-width": 1.5 }, svg);
   });
 })();
