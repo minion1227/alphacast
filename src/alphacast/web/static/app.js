@@ -132,6 +132,54 @@
       requestAnimationFrame(step);
     });
   }
+  // When a page (or a re-rendered part) opens, its headline numbers count up from zero. Live numbers
+  // ([data-tick]) and change pills keep their own behaviour.
+  const COUNT_SEL = ".hero .big, .kpi .val, .hero-side .stat .r, .strat .v";
+  const NUM_RE = /\d[\d,]*(?:\.\d+)?/g;
+  function countUp(root) {
+    if (!root || reduceMotion()) return;
+    root.querySelectorAll(COUNT_SEL).forEach((el, k) => {
+      if (el.querySelector("[data-tick]") || el.closest("[data-live]")) return;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+      while (walk.nextNode()) if (!walk.currentNode.parentElement.closest(".pill")) nodes.push(walk.currentNode);
+      nodes.forEach((tn) => {
+        const orig = tn.nodeValue, ms = [...orig.matchAll(NUM_RE)];
+        if (!ms.length) return;
+        const at = (f) => {
+          let out = "", last = 0;
+          for (const m of ms) {
+            const raw = m[0], dec = (raw.split(".")[1] || "").length, v = parseFloat(raw.replace(/,/g, "")) * f;
+            out += orig.slice(last, m.index) + (raw.includes(",")
+              ? v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec));
+            last = m.index + raw.length;
+          }
+          return out + orig.slice(last);
+        };
+        const t0 = performance.now() + 150 + k * 70, dur = 1300;
+        tn.nodeValue = at(0);
+        const step = (now) => {
+          if (!tn.isConnected) return;
+          const a = Math.max(0, Math.min(1, (now - t0) / dur));
+          tn.nodeValue = a < 1 ? at(1 - (1 - a) ** 3) : orig;
+          if (a < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    });
+  }
+  // row index for staggered bars and cards (CSS reads --i)
+  function stagger(root) {
+    if (!root) return;
+    [".tbl tbody tr", ".strat", ".grid > .kpi"].forEach((sel) => {
+      const groups = new Map();
+      root.querySelectorAll(sel).forEach((e) => {
+        const g = e.parentElement, i = groups.get(g) || 0;
+        groups.set(g, i + 1);
+        e.style.setProperty("--i", i);
+      });
+    });
+  }
+  const opened = (root) => { stagger(root); countUp(root); };
 
   // ------------------------------------------------------------------ islands (re-renderable parts of a page)
   let islands = {};
@@ -675,7 +723,11 @@
   // top-bar status: which block the numbers come from, and how long ago
   function chip() {
     const s = lv(), st = lstatus(), asof = T(D.meta.asof), el = $("#asof-chip"), err = LIVE && LIVE.error;
-    if (s && st === "live") el.innerHTML = `<span class="live pulsing"></span>Live · block <b>${tickEl("chip-block", s.block, "block")}</b> · ${agoEl(ltime(s))}`;
+    if (s && st === "live") {
+      const since = Math.max(0, (Date.now() - ltime(s)) / 1000);
+      el.innerHTML = `<span class="live pulsing"></span>Live · block <b>${tickEl("chip-block", s.block, "block")}</b> · ${agoEl(ltime(s))}`
+        + `<i class="blk" style="animation-delay:-${since.toFixed(1)}s" title="Time until the next block, about 12 s"></i>`;
+    }
     else if (s) el.innerHTML = `<span class="live off"></span>Delayed · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
     else if (st === "loading") el.innerHTML = '<span class="live wait"></span>Reading the chain…';
     else el.innerHTML = `<span class="live off"></span>Snapshot · data to <b>${dataTo()}</b>`;
@@ -720,6 +772,7 @@
     AC.hideTip();
     $("#view").innerHTML = r.render();
     Object.keys(islands).forEach(runIsland);
+    opened($("#view"));
     AC.gc();
     document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.route === r.id));
     animateTicks();
@@ -755,6 +808,7 @@
   document.addEventListener("click", (e) => {
     const s = e.target.closest("[data-set]");
     if (s) { const v = s.dataset.val; state[s.dataset.set] = /^-?\d+$/.test(v) ? +v : v; runIsland(s.dataset.island);
+      opened(document.getElementById(s.dataset.island));
       s.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === s)); return; }
     const h = e.target.closest("[data-hide]");
     if (h) { const fq = h.dataset.freq, hid = state.hidden[fq]; hid[h.dataset.hide] = !hid[h.dataset.hide]; runIsland(fq === "1d" ? "isl-sk1" : "isl-sk4"); return; }

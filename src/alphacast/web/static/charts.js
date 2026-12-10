@@ -218,7 +218,9 @@
     }
     if (xs.title) el("text", { x: mL + pw / 2, y: H - 4, "text-anchor": "middle", "font-size": 11.5, fill: P.tick }, g).textContent = xs.title;
 
-    const plot = el("g", { "clip-path": `url(#${cid})` }, svg);
+    const plot = el("g", { class: "ac-reveal" }, el("g", { "clip-path": `url(#${cid})` }, svg));
+    // marks outside the plot group appear as the sweep reaches their x position
+    const at = (x) => `--d:${(0.2 + (1.5 * (x - mL)) / pw).toFixed(3)}s`;
 
     // ---- bands
     for (const b of bands) {
@@ -246,7 +248,7 @@
           if (!finite(v) || !inX(s.x[i])) return;
           const x = X(s.x[i]) - bw / 2, y = Y(v);
           el("rect", { x, y: Math.min(y, y0), width: bw, height: Math.max(0.5, Math.abs(y - y0)), rx: Math.min(2, bw / 2),
-            fill: v >= 0 ? (s.pos || P.blue) : (s.neg || P.red), class: v >= 0 ? "ac-grow" : "ac-grow neg" }, plot);
+            fill: v >= 0 ? (s.pos || P.blue) : (s.neg || P.red), class: v >= 0 ? "ac-grow" : "ac-grow neg", style: at(x) }, plot);
         });
         continue;
       }
@@ -266,7 +268,7 @@
         if (!finite(v)) return;
         // a live point pulses: a ring that grows and fades behind the marker
         if (s.pulse) el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, class: "ac-pulse" }, svg);
-        el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, stroke: P.surface, "stroke-width": 2, class: "ac-pop" }, svg);
+        el("circle", { cx: X(s.x[i]), cy: Y(v), r: s.r || 4, fill: color, stroke: P.surface, "stroke-width": 2, class: "ac-pop", style: at(X(s.x[i])) }, svg);
       });
     }
     // ---- horizontal reference lines
@@ -277,7 +279,7 @@
     }
     // ---- direct labels at the right end
     for (const l of spec.endLabels || []) {
-      el("text", { x: mL + pw + 8, y: Y(l.y) + 4, "font-size": 11.5, fill: P.ink, "font-weight": l.bold ? 600 : 400 }, svg).textContent = l.text;
+      el("text", { x: mL + pw + 8, y: Y(l.y) + 4, "font-size": 11.5, fill: P.ink, "font-weight": l.bold ? 600 : 400, class: "ac-late" }, svg).textContent = l.text;
     }
 
     // ---- hover layer
@@ -339,7 +341,7 @@
       el("text", { x: mL - 12, y: yc + 4, "text-anchor": "end", "font-size": 12.5, fill: P.ink, "font-weight": r.bold ? 600 : 400 }, svg).textContent = r.label;
       const color = r.color || (r.value >= 0 ? P.blue : P.red);
       el("rect", { x: Math.min(x0, x1), y: yc - bh / 2, width: Math.max(1, Math.abs(x1 - x0)), height: bh, rx: 4, fill: color,
-        class: r.value >= 0 ? "ac-growx" : "ac-growx neg", style: `animation-delay:${i * 40}ms` }, svg);
+        class: r.value >= 0 ? "ac-growx" : "ac-growx neg", style: `animation-delay:${0.1 + i * 0.07}s` }, svg);
       const right = r.value >= 0;
       el("text", { x: right ? x1 + 7 : x1 - 7, y: yc + 4, "text-anchor": right ? "start" : "end", "font-size": 12, "font-weight": 600, fill: P.ink }, svg).textContent = fmt(r.value);
       const hit = el("rect", { x: 0, y: yc - rh / 2, width: W, height: rh, fill: "transparent" }, svg);
