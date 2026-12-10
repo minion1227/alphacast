@@ -134,10 +134,10 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .brand:hover { text-decoration: none; }
 .brand-mark {
   width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none;
-  background: radial-gradient(circle at 30% 25%, #1b2a44, #0b0d12 70%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), 0 8px 20px -10px rgba(37, 125, 224, .6);
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 8px 20px -10px rgba(0, 0, 0, .55);
 }
-.brand-mark svg { width: 26px; height: 26px; }
+.brand-mark svg { width: 29px; height: 29px; }
 .brand-name { font-family: var(--font-display); font-size: 21px; font-weight: 800; line-height: 1; letter-spacing: -.03em; }
 .brand-sub { font-size: 11.5px; color: var(--text-3); margin-top: 4px; letter-spacing: .02em; }
 .nav-label { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
@@ -422,7 +422,7 @@ details.more > .body > * + * { margin-top: 18px; }
 .msg.q { align-self: flex-end; flex-direction: row-reverse; }
 .msg.q .bubble { background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 16px 16px 4px 16px; padding: 10px 14px; }
 .msg.q .av { background: var(--flat-bg); color: var(--text-2); }
-.msg.a .av { background: radial-gradient(circle at 30% 25%, #1b2a44, #0b0d12 70%); }
+.msg.a .av { background: #000; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 .msg.a .av svg { width: 18px; height: 18px; }
 .msg.a .body { flex: 1; min-width: 0; }
 .msg.a .intro { color: var(--text-2); margin: 4px 0 10px; }

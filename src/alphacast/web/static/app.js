@@ -35,7 +35,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
   };
   const GITHUB = '<path fill="currentColor" stroke="none" d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0C17.3 4.8 18.3 5.1 18.3 5.1c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/>';
-  const MARK = '<svg viewBox="0 0 36 36"><path d="M5 18 L33 3 L33 33 Z" fill="#4a9af2" fill-opacity=".28"/><path d="M5 18 L33 8 L33 28 Z" fill="#4a9af2" fill-opacity=".55"/><path d="M5 18 L33 13 L33 23 Z" fill="#4a9af2"/><circle cx="5" cy="18" r="4" fill="#ef7a3a"/></svg>';
+  const MARK = '<svg viewBox="0 1.2 36 36"><path d="M4.5 10H27.5" stroke="#fff" stroke-width="4.2" stroke-linecap="round"/><path d="M15.5 10V23.5Q15.5 28.5 20.5 28.5" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round"/><path d="M24.6 26.4L29.4 21.6" stroke="#fff" stroke-opacity=".55" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="0 3.4"/><circle cx="31.4" cy="19.6" r="2.9" fill="#ef7a3a"/></svg>';
   const icon = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${n === "github" ? GITHUB : ICONS[n]}</svg>`;
 
   // ------------------------------------------------------------------ formatting
