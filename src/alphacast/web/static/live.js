@@ -3,11 +3,10 @@
    Price = SubnetTAO / SubnetAlphaIn (the runtime's spot price), as in the Python ingest.
 
    Cadence: one batched request per block (~12 s) for the head and the pool; the pool 24 hours ago every
-   10 minutes (24-hour change and volume); TAO/USD every 3 minutes; and, once, the last 24 hours of the pool
-   at 30-minute steps from the archive node, which each new block then extends. */
+   10 minutes (24-hour change); TAO/USD every 3 minutes. */
 (function () {
   "use strict";
-  const ACLive = (window.ACLive = { state: null, history: [], status: "idle", error: null, changed: {} });
+  const ACLive = (window.ACLive = { state: null, status: "idle", error: null, changed: {} });
   const subs = new Set();
   ACLive.subscribe = (fn) => { subs.add(fn); return () => subs.delete(fn); };
   const emit = (changed) => { ACLive.changed = changed; subs.forEach((fn) => { try { fn(ACLive); } catch (e) { console.error(e); } }); };
@@ -73,38 +72,8 @@
     } catch (e) { return null; }
   }
 
-  // ---------------------------------------------------------------- the rolling 24-hour series
-  const DAY_MS = 86400000;
-  function addPoint(p) {
-    if (!p || !p.price || !p.time) return false;
-    const h = ACLive.history;
-    if (h.length && h[h.length - 1].block >= p.block) {
-      if (h.some((x) => x.block === p.block)) return false;
-      h.push(p); h.sort((a, b) => a.block - b.block);
-    } else h.push(p);
-    const cut = p.time - DAY_MS - 60 * 60000;  // keep a little over 24 h
-    while (h.length > 2 && h[0].time < cut) h.shift();
-    return true;
-  }
-  async function loadHistory(head) {
-    const step = cfg.history_step || 150, n = cfg.history_points || 48;
-    const blocks = Array.from({ length: n }, (_, i) => head - (n - i) * step);
-    const pts = await any(async (url) => {
-      const out = [];
-      for (let i = 0; i < blocks.length; i += 25) {  // some public nodes cap the batch size
-        const part = blocks.slice(i, i + 25);
-        const hashes = await batch(url, part.map((b) => ["chain_getBlockHash", [b]]));
-        const res = await batch(url, hashes.map((h) => ["state_queryStorageAt", [keyList(), h]]), 30000);
-        res.forEach((r, j) => out.push({ block: part[j], ...pool(r) }));
-      }
-      if (!out.some((p) => p.price)) throw new Error("no history on this node");
-      return out;
-    });
-    pts.forEach(addPoint);
-  }
-
   // ---------------------------------------------------------------- one tick per block
-  let lastDay = 0, lastUsd = 0, historyAsked = false, busy = false;
+  let lastDay = 0, lastUsd = 0, busy = false;
   async function refresh() {
     if (!cfg || busy) return;
     busy = true;
@@ -127,18 +96,9 @@
       }
       await Promise.all(tasks);
       changed.block = n !== prevBlock;
-      changed.point = addPoint({ block: n, price: now.price, time: now.time, volume: now.volume });
-      const hp = ACLive.history.filter((p) => p.time >= now.time - DAY_MS).map((p) => p.price);
-      s.high24 = hp.length ? Math.max(...hp) : null;
-      s.low24 = hp.length ? Math.min(...hp) : null;
-      s.vol24 = s.day && s.day.volume ? now.volume - s.day.volume : null;
       ACLive.state = s;
       changed.status = ACLive.status !== "live";
       ACLive.status = "live"; ACLive.error = null;
-      if (!historyAsked) {
-        historyAsked = true;
-        loadHistory(n).then(() => emit({ history: true })).catch((e) => console.warn("alphacast: 24-hour history unavailable", e));
-      }
     } catch (e) {
       ACLive.error = String(e.message || e);
       const st = ACLive.state ? "stale" : "offline";

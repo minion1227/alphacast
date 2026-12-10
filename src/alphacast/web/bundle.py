@@ -127,7 +127,6 @@ def _chain(settings: Settings) -> dict:
     """What the page needs to read the subnet's pool live from the chain: endpoints and storage keys."""
     k = substrate.subnet_keys(settings.netuid)
     return {"endpoints": BROWSER_RPC, "blocks_per_day": 7200, "refresh_s": 12,  # one block
-            "history_step": 150, "history_points": 48,  # the last 24 h at 30-min steps, read once
             "keys": {"tao_in": k["tao_in_rao"], "alpha_in": k["alpha_in_rao"], "moving": k["moving_price"],
                      "volume": k["volume_cum_rao"], "time": substrate.TIMESTAMP_KEY}}
 

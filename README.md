@@ -289,10 +289,8 @@ data bundle. `alphacast serve` serves it with live data and the RAG analyst behi
 exports it as a static site, which the `pages` workflow publishes to GitHub Pages on every push to `main`
 (there the analyst searches the knowledge base in the browser). In either form the page also reads the SN61
 pool straight from the Bittensor chain with every block, about every 12 seconds (`live.js`: batched Substrate
-JSON-RPC to public Finney nodes, with the storage keys precomputed in the bundle). On load it also reads the last
-24 hours of the pool from the archive node, at 30-minute steps, and extends that series with each new block. The
-page shows the current price, block, 24-hour change, high, low, volume and pool depth. A "Live market" chart plots
-the last 24 hours, and the live price also appears on the forecast fan. Changed numbers count to their new value,
+JSON-RPC to public Finney nodes, with the storage keys precomputed in the bundle). The page shows the current
+price, block, 24-hour change and pool depth, and plots the live price on the forecast fan. Changed numbers count to their new value,
 and charts draw in when a page opens; with the system's reduced-motion setting, all of this motion is off. If no
 node answers, the page falls back to the snapshot. The Streamlit version (`dashboard/app.py`)
 runs on Streamlit Community Cloud. Both read the committed `snapshot/` folder (about 5 MB of model outputs)
