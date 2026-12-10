@@ -68,7 +68,7 @@
   const modelColor = (m) => { const i = D.meta.models.indexOf(m); const p = AC.palette(); return i >= 0 ? p.s[i] : p.neutral; };
   const metric = (freq, h, model) => D.metrics.find((r) => r.freq === freq && r.h === h && r.model === model);
   const leaning = (p) => p >= 0.56 ? "tilted upward" : p <= 0.44 ? "tilted downward" : "a toss-up: a rise and a fall are about equally likely";
-  const whenD = (h) => (h === 1 ? "Tomorrow" : `In ${h} days`);
+  const whenD = (h) => (h === 1 ? "1 day ahead" : `${h} days ahead`);
 
   // ------------------------------------------------------------------ live chain data (live.js reads the pool every minute)
   const LIVE = window.ACLive || null;
@@ -89,8 +89,13 @@
     return dd < 7 ? `${dd}d ${h % 24}h ago` : `${dd} days ago`;
   }
   const agoEl = (t) => `<span class="tnum" data-ago="${t}">${ago(t)}</span>`;
-  // the forecast row whose target is the next one still ahead of time t
-  const nextRow = (f, t) => f.find((r) => T(r.target) > t);
+  // A daily row is labelled by its date (00:00 UTC) but its close is the last price of that day.
+  const DAY = 86400000;
+  const closeT = (label) => label + DAY;
+  // the daily forecast whose close is the next one still ahead of time t
+  const nextRow = (f, t) => f.find((r) => closeT(T(r.target)) > t);
+  const dataTo = () => `end of ${dLong(T(D.meta.asof))}`;
+  const updated = () => (D.meta.made ? ` · updated ${agoEl(T(D.meta.made))}` : "");
 
   // ------------------------------------------------------------------ islands (re-renderable parts of a page)
   let islands = {};
@@ -116,7 +121,7 @@
     const s = lv(), c0 = snap(), asof = T(D.meta.asof);
     if (!s) {
       const wait = lstatus() === "loading" ? " · reading the chain…" : "";
-      return `<div class="stat" data-live="hero"><div class="l">Price at forecast time<small>TAO per alpha · ${dLong(asof)}, ${hhmm(asof)} UTC${wait}</small></div><div class="r">${tau(c0)}</div></div>`;
+      return `<div class="stat" data-live="hero"><div class="l">Price the forecast starts from<small>TAO per alpha · close of ${dLong(asof)}${wait}</small></div><div class="r">${tau(c0)}</div></div>`;
     }
     const r = nextRow(D.forecast["1d"], ltime(s));
     const where = r ? (s.price < q(r, 0.1) ? "below" : s.price > q(r, 0.9) ? "above" : "inside")
@@ -248,15 +253,15 @@
         <span><i class="bx" style="background:rgba(var(--c-blue-rgb),.26)"></i>80%</span><span><i class="bx" style="background:rgba(var(--c-blue-rgb),.14)"></i>95%</span>
         ${lv() ? '<span><i class="dt" style="background:var(--up)"></i>Live price now</span>' : ""}</div><div class="ch"></div>`;
       const dd = D.daily, n = dd.date.length, k = Math.min(n, state.fanSpan);
-      const hx = dd.date.slice(n - k).map(dayT), hy = dd.close.slice(n - k);
-      const x0 = T(f[0].asof), fx = [x0, ...f.map((r) => T(r.target))];
+      const hx = dd.date.slice(n - k).map((d) => closeT(dayT(d))), hy = dd.close.slice(n - k);
+      const x0 = closeT(T(f[0].asof)), fx = [x0, ...f.map((r) => closeT(T(r.target)))];
       const band = (a, b, alpha) => ({ x: fx, lo: [c0, ...f.map((r) => q(r, a))], hi: [c0, ...f.map((r) => q(r, b))], alpha });
       const s = lv(), tl = s && ltime(s), up = upColor();
-      const hoverX = [...hx, ...f.map((r) => T(r.target)), ...(s ? [tl] : [])];
+      const hoverX = [...hx, ...fx.slice(1), ...(s ? [tl] : [])];
       const lastX = Math.max(fx[fx.length - 1], tl || 0);
       AC.xy($(".ch", el), {
         height: 420, right: 118, label: "Price history and 7-day forecast fan",
-        x: { type: "time", min: hx[0], max: lastX + Math.max(1, k / 40) * 86400000 },
+        x: { type: "time", min: hx[0], max: lastX + Math.max(1, k / 40) * DAY },
         y: { fmt: axisNum, title: "TAO per alpha", n: 5 },
         bands: [band(0.025, 0.975, 0.14), band(0.1, 0.9, 0.26), band(0.25, 0.75, 0.45)],
         series: [{ name: "actual", x: hx, y: hy, color: AC.palette().blue, width: 2 },
@@ -274,9 +279,9 @@
               ...(r ? [{ label: `80% range, ${dShort(T(r.target))}`, value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` }] : [])],
               note: `Read from block #${num(s.block)}` };
           }
-          if (i < hx.length) return { title: dShort(t), rows: [{ color: AC.palette().blue, label: "Actual", value: tau(hy[i]) }] };
+          if (i < hx.length) return { title: `Close of ${dShort(t - DAY)}`, rows: [{ color: AC.palette().blue, label: "Actual", value: tau(hy[i]) }] };
           const r = f[i - hx.length];
-          return { title: `${dShort(t)} · ${whenD(r.h).toLowerCase()}`, rows: [
+          return { title: `Close of ${dShort(t - DAY)} · ${whenD(r.h)}`, rows: [
             { color: AC.palette().orange, label: "Median", value: tau(r.median) },
             { label: "80% range", value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` },
             { label: "95% range", value: `${q(r, 0.025).toFixed(5)} – ${q(r, 0.975).toFixed(5)}` },
@@ -300,7 +305,7 @@
 
     return `<div class="view">${head("7-day <em>outlook</em>",
       "Where the SN61 alpha price is likely to be over the next week, shown as ranges rather than a single guess. Built from on-chain pool data and tested day by day without look-ahead.",
-      [`Forecast made <b>${dLong(asof)}, ${hhmm(asof)} UTC</b> · ${agoEl(asof)}`, `<b>${nModels}</b> models combined`,
+      [`Data to <b>${dataTo()}</b>${updated()}`, `<b>${nModels}</b> models combined`,
         ...(D.meta.n_oos ? [`Backtested on <b>${D.meta.n_oos}</b> out-of-sample days`] : [])])}
       ${hero}
       ${sec("The week ahead", "Median forecast and the range the price should land in, for each of the next 7 days.")}
@@ -326,7 +331,7 @@
     const cards = f.map((r) => kpi(`In ${4 * r.h} hours · ${hhmm(T(r.target))} UTC`, tau(r.median),
       `${pill(chg(r.median, c0))} 80% range ${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)} · ${pct(r.p_up)} chance up`, "clock")).join("");
     return `<div class="view">${head("Next <em>24 hours</em>", "A short-range outlook built on 4-hour on-chain bars.",
-      [`Forecast made <b>${dLong(t0)}, ${hhmm(t0)} UTC</b> · ${agoEl(t0)}`])}
+      [`Data to <b>${dLong(t0)}, ${hhmm(t0)} UTC</b>${updated()}`])}
       ${callout("Next 24 hours", `By <b>${dShort(T(last.target))}, ${hhmm(T(last.target))} UTC</b> the price should most likely sit between
         <b>${tau(q(last, 0.1), 5)}</b> and <b>${tau(q(last, 0.9), 5)}</b> (80% range, ${sgn(chg(q(last, 0.1), c0))} to ${sgn(chg(q(last, 0.9), c0))}).`,
         "Built on 4-hour bars. Best used as a guide to how much the price may swing, not to which way it will go.", "clock")}
@@ -618,7 +623,7 @@
       : st === "loading" ? '<span class="live wait">Connecting</span>' : `<span class="live off">Snapshot</span>`;
     $("#pulse").innerHTML = `<div class="k"><span>SN${D.meta.netuid} alpha · TAO</span>${badge}</div>
       <div class="v">${tau(p)}${c !== null ? pill(c) : ""}</div>
-      <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : `${dLong(asof)}, ${hhmm(asof)} UTC`}</div>
+      <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : `Close of ${dLong(asof)}`}</div>
       <div class="spark" id="spark"></div>
       ${s && s.usd ? row("In US dollars", `$${(p * s.usd).toFixed(p * s.usd < 10 ? 3 : 2)}`, `At ${s.usd.toLocaleString("en-US")} USD per TAO (CoinGecko)`) : ""}
       ${s ? row("Pool depth", `${num(s.taoIn)} τ`, "TAO held in the subnet's liquidity pool") : ""}
@@ -632,7 +637,7 @@
     if (s && st === "live") el.innerHTML = `<span class="live pulsing"></span>Live · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
     else if (s) el.innerHTML = `<span class="live off"></span>Delayed · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
     else if (st === "loading") el.innerHTML = '<span class="live wait"></span>Reading the chain…';
-    else el.innerHTML = `<span class="live off"></span>Snapshot · <b>${dLong(asof)}, ${hhmm(asof)} UTC</b>`;
+    else el.innerHTML = `<span class="live off"></span>Snapshot · data to <b>${dataTo()}</b>`;
     el.title = s ? `SN${D.meta.netuid} pool read from the Bittensor chain; refreshes every minute${err ? `. Last attempt failed: ${err}` : ""}`
       : err ? `The chain could not be reached (${err}); showing the snapshot the forecast was made from.` : "";
   }

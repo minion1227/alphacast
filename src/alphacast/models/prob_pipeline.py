@@ -135,7 +135,8 @@ def run_prob(settings: Settings, chronos: bool | None = None, intraday: bool = T
     fc.to_parquet(a / "prob_forecast.parquet", index=False)
     wt.to_parquet(a / "prob_weights.parquet", index=False)
     artifacts.save_json(settings, "prob_summary.json", {
-        "asof": str(fc["asof"].max()), "levels": LEVELS.tolist(), "headline_model": COMBO,
+        "asof": str(fc["asof"].max()), "made": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "levels": LEVELS.tolist(), "headline_model": COMBO,
         "chronos": chronos, "models": sorted(oof_all["model"].unique().tolist()),
         "forecast": fc.drop(columns=["model_medians"]).to_dict("records"),
     })

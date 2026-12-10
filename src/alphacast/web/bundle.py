@@ -149,7 +149,8 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
 
     return {
         "meta": {
-            "netuid": s.netuid, "asof": _iso(asof), "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "netuid": s.netuid, "asof": _iso(asof), "made": summary.get("made"),  # when the models ran
+            "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "n_oos": n_oos, "repo": REPO, "live": live, "from_snapshot": from_snapshot,
             "levels": [float(x) for x in summary.get("levels", [])] or [int(c[1:]) / 1000 for c in levels],
             "headline": HEADLINE, "baseline": BASELINE, "models": PROB_MODELS, "labels": PROB_LABELS,
