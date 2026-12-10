@@ -9,12 +9,7 @@ your system setting). A Streamlit version also runs at [alphacast.streamlit.app]
 
 [![alphacast dashboard: 7-day outlook](docs/img/dashboard.png)](https://minion1227.github.io/alphacast/)
 
-<details>
-<summary>More of the dashboard: model accuracy page (light mode)</summary>
-
 [![alphacast dashboard: model accuracy](docs/img/dashboard_accuracy.png)](https://minion1227.github.io/alphacast/#/accuracy)
-
-</details>
 
 > Research project. Crypto returns are close to unpredictable; nothing here is financial advice.
 > The point is to measure honestly how much signal there is and to quantify the uncertainty.
