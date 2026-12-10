@@ -212,6 +212,9 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
   font-size: 13px; font-weight: 500; color: var(--text-2); transition: all .2s var(--ease); white-space: nowrap;
 }
 .seg button:hover { color: var(--text); }
+.ctl { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.verdict { margin: 8px 0 0; font-size: 14px; color: var(--text-2); }
+.verdict b { color: var(--text); font-weight: 600; }
 .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--line-2), 0 2px 6px -2px rgba(0, 0, 0, .18); }
 
 /* ------------------------------------------------------------------ page head */
@@ -267,6 +270,13 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 36px; }
 .hero .big { font-family: var(--font-display); font-weight: 700; font-size: 46px; line-height: 1; letter-spacing: -.035em;
              margin: 14px 0 6px; font-variant-numeric: lining-nums tabular-nums; }
+.hero .big.range { font-size: 44px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.hero .big .to { color: var(--text-3); font-weight: 500; }
+.hero .big .unit { font-family: var(--font-sans); font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--text-2); margin-left: 6px; }
+.hero .lead.evidence { font-size: 15.5px; }
+.hero .meta.rmeta { display: block; line-height: 1.7; }
+.hero .meta.rmeta .pill { margin-left: 4px; }
+.hero .lead.evidence a { font-weight: 600; white-space: nowrap; }
 .hero .big small { font-size: 26px; font-weight: 600; color: var(--text-3); margin-right: 3px; vertical-align: 3px; }
 .hero .lead { font-size: 17.5px; line-height: 1.55; color: var(--text); margin: 14px 0 0; max-width: 560px; }
 .hero .lead b { font-weight: 600; }
@@ -317,6 +327,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .tbl tbody tr { transition: background .15s; }
 .tbl tbody tr:hover td { background: var(--hover); }
 .tbl .r { text-align: right; }
+.days .rng { white-space: nowrap; }
 .tbl .strong { font-weight: 600; color: var(--text); }
 .tbl .sub { display: block; font-size: 12px; color: var(--text-3); font-weight: 400; }
 .tbl small.ci { display: block; font-size: 11px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
@@ -343,8 +354,10 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend i { display: inline-block; }
-.legend.click span { cursor: pointer; user-select: none; transition: opacity .2s; }
-.legend.click span.off { opacity: .35; }
+.legend.click button { display: inline-flex; align-items: center; gap: 7px; font: inherit; color: inherit; background: none;
+  border: 0; padding: 3px 6px; margin: -3px -6px; border-radius: 7px; cursor: pointer; transition: opacity .2s, background .2s; }
+.legend.click button:hover { background: var(--hover); }
+.legend.click button.off { opacity: .4; text-decoration: line-through; }
 .legend .ln { width: 18px; height: 3px; border-radius: 2px; }
 .legend .bx { width: 16px; height: 8px; border-radius: 3px; }
 .legend .dt { width: 10px; height: 10px; border-radius: 50%; }
@@ -492,6 +505,19 @@ pre.json { margin: 0; max-height: 360px; overflow: auto; font-size: 12px; line-h
   .topbar .hide-sm { display: none; }
 }
 @media (max-width: 560px) { .g4 { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .days .opt, .days .hm { display: none; }  /* phones: horizon, 80% range and median; the rest is in the hero and the fan */
+  .days .tbl td, .days .tbl th { padding-left: 7px; padding-right: 7px; }
+  .days .tbl .sub { white-space: nowrap; }
+  .chips .chip { white-space: normal; max-width: 100%; flex-wrap: wrap; row-gap: 0; }
+  .hero .big.range { font-size: 31px; }
+  .hero .big .unit { flex-basis: 100%; margin: 4px 0 0; }
+  .card-h { flex-wrap: wrap; }
+}
+/* keyboard: a visible focus ring on everything that can be operated */
+:where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, #257de0); outline-offset: 2px; border-radius: 6px;
+}
 /* ------------------------------------------------------------------ motion
    Every hidden starting state lives inside a keyframe, so with reduced motion (animations off) everything
    is simply shown. Delays use --i (row index, set by app.js) and --d (a chart mark's x position). */

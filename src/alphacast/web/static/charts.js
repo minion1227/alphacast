@@ -166,6 +166,7 @@
     for (const s of series) s.y.forEach((v, i) => { if (finite(v) && inX(s.x[i])) { ymin = Math.min(ymin, v); ymax = Math.max(ymax, v); } });
     for (const b of bands) b.x.forEach((xv, i) => { if (inX(xv)) { if (finite(b.lo[i])) ymin = Math.min(ymin, b.lo[i]); if (finite(b.hi[i])) ymax = Math.max(ymax, b.hi[i]); } });
     for (const h of spec.hlines || []) { ymin = Math.min(ymin, h.y); ymax = Math.max(ymax, h.y); }
+    for (const e of spec.errors || []) { if (finite(e.lo)) ymin = Math.min(ymin, e.lo); if (finite(e.hi)) ymax = Math.max(ymax, e.hi); }
     if (ys.zero) { ymin = Math.min(ymin, 0); ymax = Math.max(ymax, 0); }
     if (ys.min !== undefined) ymin = ys.min;
     if (ys.max !== undefined) ymax = ys.max;
@@ -228,6 +229,21 @@
       b.x.forEach((xv, i) => { if (finite(b.lo[i]) && finite(b.hi[i])) { pts.push(`${X(xv)},${Y(b.hi[i])}`); back.push(`${X(xv)},${Y(b.lo[i])}`); } });
       el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: b.color || `rgba(${P.rgb}, ${b.alpha ?? 0.2})`, class: "ac-fade" }, plot);
     }
+    // ---- error bars (an interval per x, with caps and an optional label above it)
+    const errs = (spec.errors || []).filter((e) => inX(e.x) && finite(e.lo) && finite(e.hi));
+    const ex = errs.map((e) => X(e.x)).sort((a, b) => a - b);
+    const gap = ex.length > 1 ? Math.min(...ex.slice(1).map((v, i) => v - ex[i])) : pw;
+    for (const e of errs) {
+      const x = X(e.x), y1 = Y(e.hi), y2 = Y(e.lo), col = e.color || P.blue;
+      el("line", { x1: x, x2: x, y1, y2, stroke: col, "stroke-width": 2, "stroke-linecap": "round", class: "ac-fade" }, plot);
+      for (const y of [y1, y2]) el("line", { x1: x - 7, x2: x + 7, y1: y, y2: y, stroke: col, "stroke-width": 2, "stroke-linecap": "round", class: "ac-fade" }, plot);
+      // a label that would collide with its neighbour falls back to the short form; it never leaves the plot
+      const txt = e.label && e.short && textW(e.label, 11.5, 600) + 12 > gap ? e.short : e.label;
+      if (txt) {
+        const w = textW(txt, 11.5, 600), tx = Math.min(Math.max(x, mL + w / 2), mL + pw - w / 2);
+        el("text", { x: tx, y: y1 - 9, "text-anchor": "middle", "font-size": 11.5, "font-weight": 600, fill: P.ink, class: "ac-late" }, svg).textContent = txt;
+      }
+    }
     // ---- vertical markers
     for (const v of spec.vlines || []) {
       if (!inX(v.x)) continue;
@@ -275,7 +291,8 @@
     for (const h of spec.hlines || []) {
       const y = Y(h.y);
       el("line", { x1: mL, x2: mL + pw, y1: y, y2: y, stroke: h.color || P.tick, "stroke-width": 1, "stroke-dasharray": h.dash ?? "3 4" }, svg);
-      if (h.label) el("text", { x: mL + 6, y: y - 6, "font-size": 11, fill: P.ink2 }, svg).textContent = h.label;
+      if (h.label) el("text", { x: mL + 6, y: y - 6, "font-size": 11, fill: P.ink2, stroke: P.surface, "stroke-width": 4,
+        "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = h.label;
     }
     // ---- direct labels at the right end
     for (const l of spec.endLabels || []) {

@@ -6,7 +6,7 @@
   const AC = window.ACCharts;
   const $ = (s, r = document) => r.querySelector(s);
   let D = null;
-  const state = { fanSpan: 30, histSpan: 182, accH: 1, ptH: 1, wH: 7, hidden: {}, chat: [], busy: false };
+  const state = { fanSpan: 30, histSpan: 182, accH: 1, ptH: 1, wH: 7, accFreq: "4h", accAll: 0, hidden: {}, chat: [], busy: false };
 
   // ------------------------------------------------------------------ icons (24px, stroke)
   const ICONS = {
@@ -200,8 +200,10 @@
   let islands = {};
   const island = (id, fn, cls = "stack") => { islands[id] = fn; return `<div id="${id}" class="${cls}"></div>`; };
   const runIsland = (id) => { const e = document.getElementById(id); if (e && islands[id]) islands[id](e); };
-  const seg = (key, isl, opts) => `<div class="seg" role="tablist">${opts.map(([v, t]) =>
-    `<button type="button" data-set="${key}" data-val="${v}" data-island="${isl}" class="${String(state[key]) === String(v) ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const seg = (key, isl, opts, lbl = "") => `<div class="seg" role="group"${lbl ? ` aria-label="${lbl}"` : ""}>${opts.map(([v, t]) => {
+    const on = String(state[key]) === String(v);
+    return `<button type="button" data-set="${key}" data-val="${v}" data-island="${isl}" aria-pressed="${on}" class="${on ? "on" : ""}">${t}</button>`;
+  }).join("")}</div>`;
 
   // ------------------------------------------------------------------ shared components
   function head(title, sub, chips) {
@@ -252,17 +254,17 @@
     const body = rows.map((r) => {
       const t = obsT(r);
       const w = freq === "1d" ? whenD(r.h) : `In ${4 * r.h} hours`;
-      const sub = stamp(t);
+      const sub = freq === "1d" ? `${dShort(t)}<span class="hm">, ${hhmm(t)} UTC</span>` : stamp(t);
       const bar = `<div class="rb"><div class="r95" style="left:${x(q(r, 0.025))}%;width:${x(q(r, 0.975)) - x(q(r, 0.025))}%"></div>
         <div class="r80" style="left:${x(q(r, 0.1))}%;width:${x(q(r, 0.9)) - x(q(r, 0.1))}%"></div>
         <div class="now" style="left:${x(c0)}%"></div><div class="med" style="left:${x(r.median)}%"></div></div>`;
-      return `<tr><td><span class="strong">${w}</span><span class="sub">${sub}</span></td><td class="strong">${tau(r.median)}</td>
-        <td>${pill(chg(r.median, c0))}</td><td class="tnum" style="color:var(--text-2)">${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}</td>
-        <td style="width:34%">${bar}</td><td class="r strong">${pb(r.p_up, r.p_up_b)}</td></tr>`;
+      return `<tr><td><span class="strong">${w}</span><span class="sub">${sub}</span></td>
+        <td class="strong tnum rng">${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}</td><td class="tnum">${tau(r.median, 5)}</td>
+        <td class="opt">${pill(chg(r.median, c0))}</td><td class="opt" style="width:34%">${bar}</td><td class="r strong opt">${pb(r.p_up, r.p_up_b)}</td></tr>`;
     }).join("");
-    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th title="Each target is the pool snapshot at the time shown (UTC)">Horizon</th><th>Median</th><th>Change</th>
-      <th title="The price should land in this range 8 times out of 10">80% range</th><th>On a shared scale</th>
-      <th class="r" title="Probability the price ends above today's">Chance up</th></tr></thead><tbody>${body}</tbody></table></div>
+    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th title="Each target is the pool snapshot at the time shown (UTC)">Horizon</th>
+      <th title="TAO per alpha. The price should land in this range 8 times out of 10">80% range</th><th>Median</th><th class="opt">Change</th>
+      <th class="opt">On a shared scale</th><th class="r opt" title="Probability the price ends above today's">Chance up</th></tr></thead><tbody>${body}</tbody></table></div>
       <div class="legend" style="margin-top:14px"><span><i class="bx" style="background:rgba(var(--c-blue-rgb),.62)"></i>80% range</span>
       <span><i class="bx" style="background:rgba(var(--c-blue-rgb),.18)"></i>95% range</span>
       <span><i class="dt" style="background:var(--c-2)"></i>median</span><span><i class="dash"></i>current price</span></div>`;
@@ -290,8 +292,8 @@
     const hs = [...new Set(D.metrics.filter((r) => r.freq === freq).map((r) => r.h))].sort((a, b) => a - b);
     const hidden = state.hidden[freq] || (state.hidden[freq] = {});
     const unit = (h) => (freq === "1d" ? `${h} day${h > 1 ? "s" : ""} ahead` : `${4 * h} hours ahead`);
-    el.innerHTML = `<div class="legend click" style="margin-bottom:12px">${models.map((m) =>
-      `<span data-hide="${m}" data-freq="${freq}" class="${hidden[m] ? "off" : ""}"><i class="ln" style="background:${modelColor(m)};${m === D.meta.headline ? "height:4px" : ""}"></i>${esc(label(m))}</span>`).join("")}
+    el.innerHTML = `<div class="legend click" role="group" aria-label="Show or hide a model's line" style="margin-bottom:12px">${models.map((m) =>
+      `<button type="button" data-hide="${m}" data-freq="${freq}" aria-pressed="${!hidden[m]}" class="${hidden[m] ? "off" : ""}"><i class="ln" style="background:${modelColor(m)};${m === D.meta.headline ? "height:4px" : ""}"></i>${esc(label(m))}</button>`).join("")}
       </div><div class="ch"></div>`;
     const series = models.map((m) => {
       const rows = hs.map((h) => metric(freq, h, m));
@@ -311,6 +313,41 @@
     });
   }
 
+  // the combined forecast's skill with its 95% interval, per horizon, against a labelled zero line
+  function ensembleChart(el, freq) {
+    const rows = D.metrics.filter((r) => r.freq === freq && r.model === D.meta.headline).sort((a, b) => a.h - b.h);
+    const hs = rows.map((r) => r.h), P = AC.palette();
+    const hl = (h) => (freq === "1d" ? `${h} day${h > 1 ? "s" : ""}` : `${4 * h} hours`);
+    const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs.join(""));
+    const solid = rows.filter(solidEdge).map((r) => hl(r.h)), weak = rows.filter((r) => !solidEdge(r)).map((r) => hl(r.h));
+    const verdict = !rows.length ? "" : solid.length
+      ? `The interval clears zero at <b>${list(solid)}</b>${weak.length ? `; from ${weak[0]} on it includes zero, so the evidence weakens as the horizon extends` : ""}.`
+      : `No interval clears zero on this grid: ${freq === "1d" ? "the daily results are exploratory" : "no edge is shown"}.`;
+    el.innerHTML = `<div class="ch"></div><p class="verdict">${verdict}</p>`;
+    if (!rows.length) return;
+    AC.xy($(".ch", el), {
+      height: 340, label: `Combined forecast skill with 95% intervals, ${freq === "1d" ? "daily" : "4-hour"} grid`,
+      x: { type: "linear", min: hs[0] - 0.6, max: hs[hs.length - 1] + 0.6, ticks: hs, fmt: (h) => (freq === "1d" ? `${h}d` : `${4 * h}h`),
+        title: freq === "1d" ? "days ahead" : "hours ahead" },
+      y: { fmt: (v) => `${v > 0 ? "+" : v < 0 ? MINUS : ""}${Math.abs(v)}%`, title: "CRPS skill vs tougher baseline", zero: true, pad: 0.16 },
+      hlines: [{ y: 0, dash: "4 4", color: P.ink2, label: "0 = no better than the tougher baseline" }],
+      errors: rows.filter(hasCI).map((r) => ({ x: r.h, lo: r.lo * 100, hi: r.hi * 100, color: solidEdge(r) ? P.blue : P.neutral,
+        label: `${sgn(r.skill * 100)} [${sgn(r.lo * 100)}, ${sgn(r.hi * 100)}]`, short: sgn(r.skill * 100) })),
+      series: [{ name: D.meta.headline, x: hs, y: rows.map((r) => r.skill * 100), color: P.blue, width: 2.4, markers: true, r: 5 }],
+      hoverX: hs,
+      tooltip: (i, h) => {
+        const r = rows[i];
+        return { title: `${hl(h)} ahead`, rows: [
+          { color: P.blue, label: "Skill", value: sgn(r.skill * 100) },
+          ...(hasCI(r) ? [{ label: "95% interval", value: `${sgn(r.lo * 100)} to ${sgn(r.hi * 100)}` }] : []),
+          ...(r.p !== null && r.p !== undefined ? [{ label: "p-value (Holm)", value: `${r.p < 0.001 ? "<0.001" : r.p.toFixed(3)}${r.p_holm !== null && r.p_holm !== undefined ? ` (${r.p_holm < 0.001 ? "<0.001" : r.p_holm.toFixed(3)})` : ""}` }] : []),
+          { label: "80% range held", value: pct(r.cov80, 1) },
+          ...(r.n ? [{ label: "Forecasts scored", value: num(r.n) }] : [])],
+          note: `Against ${esc(label(r.base || "rw_historical"))}` };
+      },
+    });
+  }
+
   // ------------------------------------------------------------------ page: 7-day outlook
   function pageOutlook() {
     const f = D.forecast["1d"];
@@ -327,13 +364,16 @@
         ? [`${Math.max(...solid4h)} hours`, "On the 4-hour grid, where the 95% interval stays above 0. No daily horizon clears 0 yet."]
         : ["none yet", "No horizon's 95% interval for the skill stays above 0."];
     const rN = nextRow(f, Date.now()) || r7;  // the first forecast day still ahead (tomorrow, when the forecast is fresh)
+    const m7 = metric("1d", r7.h, D.meta.headline);
+    const evidence = m7 && m7.cov80 !== null
+      ? `In backtesting, <b>${pct(m7.cov80, 1)}</b> of ${num(m7.n)} ${r7.h}-day closes landed inside the model's 80% range. <a href="#/accuracy">View accuracy →</a>`
+      : "";
 
     const hero = `<section class="hero"><div class="hero-grid"><div>
-        <div class="eyebrow">Bottom line · next 7 days</div>
-        <div class="big"><small>τ</small>${r7.median.toFixed(6)}</div>
-        <div class="meta">Expected price on <b style="color:var(--text)">${dShort(obsT(r7))}</b> ${pill(chg(r7.median, c0))}</div>
-        <p class="lead">An <b>80% chance</b> it lands between <b>${tau(q(r7, 0.1), 5)}</b> and <b>${tau(q(r7, 0.9), 5)}</b>,
-          that is ${sgn(chg(q(r7, 0.1), c0), 0)} to ${sgn(chg(q(r7, 0.9), c0), 0)} from today.</p>
+        <div class="eyebrow">${r7.h}-day outlook · SN${D.meta.netuid}</div>
+        <div class="big range">${q(r7, 0.1).toFixed(5)}<span class="to">–</span>${q(r7, 0.9).toFixed(5)}<span class="unit">TAO per alpha</span></div>
+        <div class="meta rmeta">80% forecast range for <b style="color:var(--text)">${dShort(obsT(r7))}</b> · Median ${tau(r7.median, 5)} ${pill(chg(r7.median, c0))}</div>
+        ${evidence ? `<p class="lead evidence">${evidence}</p>` : ""}
         <div class="ruler" aria-hidden="true"><div class="track">
           <div class="b95" style="left:0;width:100%"></div>
           <div class="b80" style="left:${pos(q(r7, 0.1))}%;width:${pos(q(r7, 0.9)) - pos(q(r7, 0.1))}%"></div>
@@ -342,8 +382,8 @@
           <div class="ticks"><span style="left:${pos(q(r7, 0.1))}%"><b>${q(r7, 0.1).toFixed(5)}</b>10th pct</span>
           ${Math.min(Math.abs(pos(c0) - pos(q(r7, 0.1))), Math.abs(pos(c0) - pos(q(r7, 0.9)))) > 17 ? `<span style="left:${pos(c0)}%"><b>${c0.toFixed(5)}</b>today</span>` : ""}
           <span style="left:${pos(q(r7, 0.9))}%"><b>${q(r7, 0.9).toFixed(5)}</b>90th pct</span></div></div>
-        <p class="muted">The direction is ${leaning(r7.p_up)} (${pb(r7.p_up, r7.p_up_b)} chance of ending higher). Treat the ranges as the
-          useful part: in backtests they held about as often as promised, while day-to-day direction stayed close to a coin flip.</p>
+        <p class="muted">That is ${sgn(chg(q(r7, 0.1), c0), 0)} to ${sgn(chg(q(r7, 0.9), c0), 0)} from today's ${tau(c0, 5)}. The direction is
+          ${leaning(r7.p_up)} (${pb(r7.p_up, r7.p_up_b)} chance of ending higher), so read the range, not the median.</p>
       </div><div class="hero-side">
         ${heroStat()}
         <div class="stat"><div class="l">Next forecast close<small>${stamp(obsT(rN))} · 80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}</div></div>
@@ -587,7 +627,15 @@
       ${callout("How the forecasts are scored", `Every model forecasts a full range of outcomes and is scored with <b>CRPS</b>, which rewards ranges that are both tight and right.
         "Skill" is how much better a model scored than the <b>tougher of two baselines</b>: random walks whose spread is re-estimated at every forecast origin, one from the past year's moves and one from exponentially weighted recent volatility. Above 0 beats both.`,
         "Intervals are 95% block-bootstrap intervals over week-long blocks. The headline blends the models with weights chosen out of sample, so it is never tuned on the days it is scored on.", "target")}
-      <div class="card">${cardH("Forecast skill by horizon", "Thick line = the combined headline forecast; dotted line = the tougher baseline. Click a name to hide or show it.")}${island("isl-sk1", (el) => skillChart(el, "1d"))}</div>
+      <div class="card">${island("isl-sk", (el) => {
+        const fq = state.accFreq, all = !!state.accAll;
+        el.innerHTML = cardH(all ? "Every model's skill by horizon" : "Where the combined forecast beats the baseline",
+          all ? "Thick line = the combined headline forecast; dotted line = the tougher baseline. Press a name to hide or show it."
+            : "CRPS skill of the combined forecast against the tougher random-walk baseline, with 95% block-bootstrap intervals. Above the zero line beats it.",
+          `<div class="ctl">${seg("accFreq", "isl-sk", [["4h", "4h · 12h · 24h"], ["1d", "Daily horizons"]], "Forecast grid")}
+           ${seg("accAll", "isl-sk", [[0, "Combined"], [1, "Compare all models"]], "Models shown")}</div>`) + `<div class="body-sk"></div>`;
+        (all ? skillChart : ensembleChart)($(".body-sk", el), fq);
+      })}</div>
       ${sec("Compare models at one horizon", "", seg("accH", "isl-cmp", hs.map((h) => [h, `${h} day${h > 1 ? "s" : ""}`])))}
       ${island("isl-cmp", compare)}
       ${flows}
@@ -906,9 +954,17 @@
     const s = e.target.closest("[data-set]");
     if (s) { const v = s.dataset.val; state[s.dataset.set] = /^-?\d+$/.test(v) ? +v : v; runIsland(s.dataset.island);
       opened(document.getElementById(s.dataset.island));
-      s.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === s)); return; }
+      s.parentElement.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b === s); b.setAttribute("aria-pressed", String(b === s)); });
+      const again = document.querySelector(`#${s.dataset.island} [data-set="${s.dataset.set}"][data-val="${v}"]`);
+      if (again && again !== s && document.activeElement !== again) again.focus();  // the control was redrawn with its island
+      return; }
     const h = e.target.closest("[data-hide]");
-    if (h) { const fq = h.dataset.freq, hid = state.hidden[fq]; hid[h.dataset.hide] = !hid[h.dataset.hide]; runIsland(fq === "1d" ? "isl-sk1" : "isl-sk4"); return; }
+    if (h) {
+      const fq = h.dataset.freq, m = h.dataset.hide, hid = state.hidden[fq], isl = h.closest('[id^="isl-"]').id;
+      hid[m] = !hid[m]; runIsland(isl);
+      const b = document.querySelector(`#${isl} [data-hide="${m}"]`); if (b) b.focus();  // keep keyboard focus on the same toggle
+      return;
+    }
     const q2 = e.target.closest("[data-ask]");
     if (q2) { ask(q2.dataset.ask); return; }
     if (e.target.closest("[data-action=csv]")) { csv(); return; }
