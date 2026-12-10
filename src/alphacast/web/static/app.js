@@ -611,7 +611,7 @@
     pulse(); chip();
     $("#gh").href = D.meta.repo;
     $("#foot").innerHTML = `<span>alphacast · forecasts for Bittensor subnet ${D.meta.netuid} alpha, built from raw on-chain pool data.</span>
-      <span>Research project, not financial advice · <a href="${D.meta.repo}" target="_blank" rel="noopener">Source</a> ·
+      <span><a href="${D.meta.repo}" target="_blank" rel="noopener">Source</a> ·
       <a href="${D.meta.repo}/blob/main/knowledge/methodology.md" target="_blank" rel="noopener">Methodology</a></span>`;
   }
   // sidebar card: the live pool price when the chain answers, else the snapshot the forecast was made from
