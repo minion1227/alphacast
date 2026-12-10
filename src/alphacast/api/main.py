@@ -82,8 +82,44 @@ def health() -> dict:
     """Liveness only: the process is up. Whether it can serve forecasts is `/ready`."""
     s = get_settings()
     summary = s.artifacts_dir / "run_summary.json"
-    asof = json.loads(summary.read_text())["asof_date"] if summary.exists() else None
+    try:  # liveness must not depend on the artifacts: a missing or broken summary is /ready's business
+        asof = json.loads(summary.read_text()).get("asof_date")
+    except Exception:
+        asof = None
     return {"status": "ok", "version": __version__, "netuid": s.netuid, "model_asof": asof}
+
+
+SUMMARY = ("prob_summary.json", "`alphacast train-prob`")
+
+
+def _forecast_times(path) -> tuple[dict, dict | None]:
+    """The headline forecast's metadata, or the reason it is unusable: ({fields}, None) or ({}, problem).
+    A problem names the file, the field (if one is at fault) and what is wrong with it."""
+    name, cmd = SUMMARY
+    bad = lambda field, error: ({}, {"file": name, "field": field, "error": error, "fix": f"rerun {cmd}"})  # noqa: E731
+    try:
+        ps = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return bad(None, "not found")
+    except (OSError, ValueError) as exc:
+        return bad(None, f"not valid JSON ({type(exc).__name__})")
+    if not isinstance(ps, dict):
+        return bad(None, "not a JSON object")
+    times = {}
+    for field in ("obs_time", "issued"):
+        if ps.get(field) in (None, ""):
+            return bad(field, "missing")
+        try:
+            t = pd.Timestamp(ps[field])
+        except (TypeError, ValueError):
+            return bad(field, f"not a timestamp: {ps[field]!r}")
+        if pd.isna(t):
+            return bad(field, f"not a timestamp: {ps[field]!r}")
+        times[field] = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    if times["issued"] < times["obs_time"]:
+        return bad("issued", "earlier than obs_time")
+    return {"obs_time": ps["obs_time"], "obs_block": ps.get("obs_block"), "issued": ps["issued"],
+            "spec": ps.get("spec")}, None
 
 
 @app.get("/ready")
@@ -106,11 +142,13 @@ def ready() -> JSONResponse:
         except Exception as exc:
             checks[key] = {"file": name, "ok": False}
             problems.append(f"{name} could not be read ({type(exc).__name__}) - rerun {cmd}")
-    body = {"status": "ready" if not problems else "not ready", "netuid": s.netuid, "checks": checks, "problems": problems}
-    summary = s.artifacts_dir / "prob_summary.json"
-    if summary.exists():
-        ps = json.loads(summary.read_text())
-        body |= {"obs_time": ps.get("obs_time"), "obs_block": ps.get("obs_block"), "issued": ps.get("issued"), "spec": ps.get("spec")}
+    # the headline forecast must say when it was observed and issued, or a monitor cannot tell a fresh one from a stale one
+    times, bad = _forecast_times(s.artifacts_dir / SUMMARY[0])
+    checks["forecast_summary"] = {"file": SUMMARY[0], "ok": bad is None} | (bad or {})
+    if bad:
+        where = f"{bad['file']} field {bad['field']}" if bad["field"] else bad["file"]
+        problems.append(f"{where} {bad['error']} - {bad['fix']}")
+    body = {"status": "ready" if not problems else "not ready", "netuid": s.netuid, "checks": checks, "problems": problems} | times
     return JSONResponse(body, status_code=200 if not problems else 503)
 
 

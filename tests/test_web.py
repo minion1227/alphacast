@@ -112,7 +112,7 @@ def test_readiness_tracks_the_files_the_core_routes_need(settings, monkeypatch):
 
     assert client.get("/health").status_code == 200  # the process is up, even with no data
     r = client.get("/ready")
-    assert r.status_code == 503 and r.json()["status"] == "not ready" and len(r.json()["problems"]) == 3
+    assert r.status_code == 503 and r.json()["status"] == "not ready" and len(r.json()["problems"]) == 4
     for path in ("/forecast", "/forecast/distribution", "/history?days=7", "/metrics/probabilistic"):
         assert client.get(path).status_code == 503, path
 
@@ -121,14 +121,45 @@ def test_readiness_tracks_the_files_the_core_routes_need(settings, monkeypatch):
     shutil.copy(SNAP / "data" / "processed" / "silver_daily.parquet", settings.processed_dir / "silver_daily.parquet")
     main.cache = main._Cache(None)
     r = client.get("/ready")
-    assert r.status_code == 503 and r.json()["problems"] == ["prob_forecast.parquet not found - run `alphacast train-prob`"]
+    assert r.status_code == 503 and r.json()["problems"] == [
+        "prob_forecast.parquet not found - run `alphacast train-prob`",
+        "prob_summary.json not found - rerun `alphacast train-prob`"]
     assert client.get("/history?days=7").status_code == 200 and len(client.get("/history?days=7").json()) == 7
     assert client.get("/forecast/distribution").status_code == 503
 
-    for name in ("prob_forecast.parquet", "prob_summary.json"):
-        shutil.copy(SNAP / "artifacts" / name, settings.artifacts_dir / name)
+    # every Parquet file present but the forecast summary missing: a 200 here would look healthy with no timestamps
+    shutil.copy(SNAP / "artifacts" / "prob_forecast.parquet", settings.artifacts_dir / "prob_forecast.parquet")
     r = client.get("/ready")
-    assert r.status_code == 200 and r.json()["status"] == "ready"
+    assert r.status_code == 503 and r.json()["status"] == "not ready"
+    assert r.json()["problems"] == ["prob_summary.json not found - rerun `alphacast train-prob`"]
+    assert r.json()["checks"]["forecast_summary"] == {"file": "prob_summary.json", "ok": False, "field": None,
+                                                      "error": "not found", "fix": "rerun `alphacast train-prob`"}
+    assert "obs_time" not in r.json() and "issued" not in r.json()
+
+    # a malformed summary is a structured 503, not a 500
+    summary = settings.artifacts_dir / "prob_summary.json"
+    summary.write_text('{"obs_time": "2026-12-09 21:10', encoding="utf-8")
+    r = client.get("/ready")
+    assert r.status_code == 503 and r.json()["checks"]["forecast_summary"]["error"] == "not valid JSON (JSONDecodeError)"
+    assert client.get("/health").status_code == 200  # liveness does not depend on the artifacts
+
+    # readable JSON but an unusable field: the problem names the field
+    good = json.loads((SNAP / "artifacts" / "prob_summary.json").read_text())
+    for change, field, error in ((lambda d: d.pop("issued"), "issued", "missing"),
+                                 (lambda d: d.update(obs_time="yesterday-ish"), "obs_time", "not a timestamp: 'yesterday-ish'"),
+                                 (lambda d: d.update(issued="2020-01-01T00:00:00Z"), "issued", "earlier than obs_time")):
+        d = dict(good)
+        change(d)
+        summary.write_text(json.dumps(d), encoding="utf-8")
+        r = client.get("/ready")
+        assert r.status_code == 503, field
+        assert r.json()["checks"]["forecast_summary"] == {"file": "prob_summary.json", "ok": False, "field": field,
+                                                                 "error": error, "fix": "rerun `alphacast train-prob`"}
+        assert r.json()["problems"] == [f"prob_summary.json field {field} {error} - rerun `alphacast train-prob`"]
+
+    shutil.copy(SNAP / "artifacts" / "prob_summary.json", summary)
+    r = client.get("/ready")
+    assert r.status_code == 200 and r.json()["status"] == "ready" and r.json()["checks"]["forecast_summary"]["ok"]
     assert r.json()["obs_block"] and r.json()["issued"] and r.json()["obs_time"]
 
     (settings.artifacts_dir / "prob_forecast.parquet").write_bytes(b"not parquet")  # a corrupt file

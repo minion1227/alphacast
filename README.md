@@ -415,7 +415,7 @@ Any other subnet: `NETUID=19 alphacast pipeline`.
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/health` | liveness: the process is up (status, version, model as-of date) |
-| GET | `/ready` | readiness: 200 when the history and forecast files open (with the forecast's observation and issue times), 503 listing what is missing |
+| GET | `/ready` | readiness: 200 when the history and forecast files open and the forecast summary has valid `obs_time` and `issued` (both returned); otherwise 503 naming each missing or invalid file or field |
 | GET | `/forecast?horizon=7` | point forecast, 80/95% bounds, P(up), GARCH σ, base-model predictions, stack weights |
 | GET | `/forecast/distribution?freq=1d` | headline distribution forecast: price quantiles q025-q975 for days 1-7 (or `freq=4h`), median, P(up), P(±10%) with `_bound` fields (`<` / `>` when outside the quantile grid), observation / issue / target snapshot times and blocks, model weights, baseline quantiles |
 | GET | `/metrics/probabilistic?freq=1d` | CRPS skill vs the stronger baseline with bootstrap CI, skill vs each baseline, two-sided DM p-value (and Holm), calibration, 80/95% coverage and width per model |
