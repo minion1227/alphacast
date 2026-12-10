@@ -18,18 +18,21 @@ from alphacast.storage import snapshot
 
 REPO = "https://github.com/minion1227/alphacast"
 HEADLINE = "combo_crps"
-BASELINE = "rw_historical"
+BASELINES = ["rw_historical", "rw_ewma"]
 # fixed order = fixed colour per model in the charts (colour follows the entity, never its rank)
 PROB_MODELS = ["combo_crps", "combo_recal", "garch_fhs", "chronos3_mini", "chronos3_mini_cov", "chronos3_small",
                "lgbm_quantile", "qr_har"]
 PROB_LABELS = {"combo_crps": "Combined (headline)", "combo_recal": "Combined + recalibrated (rejected)",
                "garch_fhs": "GJR-GARCH FHS", "chronos3_mini": "Chronos-3 mini",
-               "chronos3_mini_cov": "Chronos-3 mini + flows", "chronos3_small": "Chronos-3 small",
+               "chronos3_mini_cov": "Chronos-3 mini + covariates", "chronos3_small": "Chronos-3 small",
                "lgbm_quantile": "LightGBM quantile", "qr_har": "Quantile regression",
-               "rw_historical": "Random walk (baseline)"}
+               "rw_historical": "Random walk, 1-year spread (baseline)",
+               "rw_ewma": "Random walk, EWMA volatility (baseline)"}
 STRATEGIES = {"sell_daily": "Sell every day", "sell_weekly": "Sell once a week",
-              "hold_until_end": "Hold until the end", "model_guided": "Sell when the model says",
-              "oracle_upper_bound": "Perfect hindsight (upper bound)"}
+              "hold_until_end": "Hold until the end", "model_guided": "Hold while the point forecast is up",
+              "dist_guided": "Hold while the odds favour a rise",
+              "sign_oracle_7d": "Seven-day sign oracle (hindsight)",
+              "oracle_upper_bound": "Seven-day sign oracle (hindsight)"}  # the oracle's name in older snapshots
 
 
 def _num(v: Any, nd: int = 6) -> float | None:
@@ -60,22 +63,47 @@ def _json(settings: Settings, name: str) -> Any:
     return json.loads(f.read_text()) if f.exists() else None
 
 
+def _opt(r: pd.Series, k: str) -> Any:
+    v = r.get(k)
+    return None if v is None or (isinstance(v, float) and math.isnan(v)) else v
+
+
 def _forecast(pfc: pd.DataFrame, freq: str, levels: list[str]) -> list[dict]:
+    """Time fields: ``asof``/``target`` are bar labels; ``obs``/``tobs`` (+ blocks) are the pool
+    snapshots the forecast is built on and forecasts; ``issued`` is when it was published.
+    Probabilities outside the quantile grid are bounds: ``*_b`` is "<" or ">" (value = grid edge)."""
     f = pfc[pfc["freq"] == freq].sort_values("horizon")
-    return [{
-        "h": int(r["horizon"]), "asof": _iso(r["asof"]), "target": _iso(r["target_time"]),
-        "last": _num(r["last_close"], 8), "median": _num(r["median_price"], 8),
-        "p_up": _num(r["prob_up"], 4), "p_dn10": _num(r["prob_down_10pct"], 4), "p_up10": _num(r["prob_up_10pct"], 4),
-        "q": [_num(r[c], 8) for c in levels],
-        "weights": {k: _num(v, 4) for k, v in json.loads(r["weights"]).items()} if "weights" in r else {},
-    } for _, r in f.iterrows()]
+    out = []
+    for _, r in f.iterrows():
+        rec = {"h": int(r["horizon"]), "asof": _iso(r["asof"]), "target": _iso(r["target_time"]),
+               "last": _num(r["last_close"], 8), "median": _num(r["median_price"], 8),
+               "p_up": _num(r["prob_up"], 4), "p_dn10": _num(r["prob_down_10pct"], 4),
+               "p_up10": _num(r["prob_up_10pct"], 4),
+               "q": [_num(r[c], 8) for c in levels],
+               "weights": {k: _num(v, 4) for k, v in json.loads(r["weights"]).items()} if "weights" in r else {}}
+        for k, src in (("p_up_b", "prob_up_bound"), ("p_dn10_b", "prob_down_10pct_bound"),
+                       ("p_up10_b", "prob_up_10pct_bound")):
+            rec[k] = _opt(r, src) or ""
+        if _opt(r, "obs_time") is not None:  # older snapshots predate the explicit time fields
+            rec |= {"obs": _iso(r["obs_time"]), "obs_block": int(r["obs_block"]),
+                    "tobs": _iso(r["target_obs_time"]), "tobs_block": int(r["target_obs_block"])}
+        if _opt(r, "issued") is not None:
+            rec["issued"] = _iso(r["issued"])
+        out.append(rec)
+    return out
 
 
 def _metrics(pm: pd.DataFrame) -> list[dict]:
-    cols = {"crps_skill_vs_rw": "skill", "dm_pvalue_crps": "p", "coverage80": "cov80", "coverage95": "cov95",
-            "width80_pct": "w80", "width95_pct": "w95", "median_mape_pct": "mape", "calibration_error": "cal_err",
-            "median_direction_acc": "dir_acc", "n": "n"}
-    return [{"freq": r["freq"], "h": int(r["horizon"]), "model": r["model"],
+    """``skill`` is vs the stronger baseline at that horizon (named in ``base``), with a 95% bootstrap
+    interval [lo, hi]; ``skill_rw`` / ``skill_ewma`` are vs each baseline; ``p`` is the two-sided DM
+    p-value and ``p_holm`` the same adjusted across the model's horizons."""
+    if "crps_skill" not in pm:  # older snapshots: one baseline, one-sided test
+        pm = pm.assign(crps_skill=pm["crps_skill_vs_rw"], baseline="rw_historical")
+    cols = {"crps_skill": "skill", "skill_lo95": "lo", "skill_hi95": "hi", "crps_skill_vs_rw": "skill_rw",
+            "crps_skill_vs_ewma": "skill_ewma", "dm_pvalue_crps": "p", "dm_pvalue_holm": "p_holm",
+            "coverage80": "cov80", "coverage95": "cov95", "width80_pct": "w80", "width95_pct": "w95",
+            "median_mape_pct": "mape", "calibration_error": "cal_err", "median_direction_acc": "dir_acc", "n": "n"}
+    return [{"freq": r["freq"], "h": int(r["horizon"]), "model": r["model"], "base": r.get("baseline"),
              **{v: _num(r[k], 5) for k, v in cols.items() if k in r}} for _, r in pm.iterrows()]
 
 
@@ -146,16 +174,24 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
         n_oos = int(sel.max()) if len(sel) else None
     asof = pd.Timestamp(pfc.loc[pfc["freq"] == "1d", "asof"].iloc[0]) if pfc is not None \
         else pd.Timestamp(daily["date"].max())
+    oos = [_iso(x) for x in summary["oos"]] if summary.get("oos") else None  # the daily backtest's first/last origin
+    from alphacast.evaluation import ledger
 
     return {
         "meta": {
-            "netuid": s.netuid, "asof": _iso(asof), "made": summary.get("made"),  # when the models ran
+            "netuid": s.netuid, "asof": _iso(asof),
+            # when the forecast was published (older snapshots call it "made")
+            "issued": summary.get("issued") or summary.get("made"), "spec": summary.get("spec"),
+            "obs": _iso(summary["obs_time"]) if summary.get("obs_time") else None,
+            "obs_block": summary.get("obs_block"),
             "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "n_oos": n_oos, "repo": REPO, "live": live, "from_snapshot": from_snapshot,
+            "n_oos": n_oos, "oos": oos, "repo": REPO, "live": live, "from_snapshot": from_snapshot,
             "levels": [float(x) for x in summary.get("levels", [])] or [int(c[1:]) / 1000 for c in levels],
-            "headline": HEADLINE, "baseline": BASELINE, "models": PROB_MODELS, "labels": PROB_LABELS,
+            "headline": HEADLINE, "baselines": BASELINES, "models": PROB_MODELS, "labels": PROB_LABELS,
             "strategies": STRATEGIES, "chain": _chain(s),
         },
+        "track": ledger.summary(),
+        "flows": _json(s, "flow_ablation.json"),
         "forecast": {} if pfc is None else {fq: _forecast(pfc, fq, levels) for fq in sorted(pfc["freq"].unique())},
         "metrics": [] if pm is None else _metrics(pm),
         "calibration": {} if pc is None else _calibration(pc),

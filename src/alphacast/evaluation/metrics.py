@@ -17,21 +17,29 @@ def diebold_mariano(e_model: np.ndarray, e_bench: np.ndarray, horizon: int) -> t
     return dm_from_losses(e_model**2, e_bench**2, horizon)
 
 
-def dm_from_losses(loss_model: np.ndarray, loss_bench: np.ndarray, horizon: int) -> tuple[float, float]:
-    """One-sided DM test on any per-observation loss (H1: model loss < benchmark loss)."""
+def dm_from_losses(loss_model: np.ndarray, loss_bench: np.ndarray, horizon: int, two_sided: bool = False,
+                   lags: int | None = None) -> tuple[float, float]:
+    """DM test on any per-observation loss.
+
+    One-sided by default (H1: model loss < benchmark loss); ``two_sided`` tests H1: the losses
+    differ. The Newey-West long-run variance uses Bartlett weights over ``lags`` lags
+    (default h-1, the minimum for overlapping h-step targets).
+    """
     d = np.asarray(loss_model, dtype=float) - np.asarray(loss_bench, dtype=float)
     d = d[~np.isnan(d)]
     n = len(d)
     if n < 10 or np.allclose(d, 0):
         return np.nan, np.nan
+    L = horizon - 1 if lags is None else lags
     dc = d - d.mean()
     lrv = dc @ dc / n
-    for lag in range(1, horizon):
-        lrv += 2 * (1 - lag / horizon) * (dc[lag:] @ dc[:-lag]) / n
+    for lag in range(1, L + 1):
+        lrv += 2 * (1 - lag / (L + 1)) * (dc[lag:] @ dc[:-lag]) / n
     if lrv <= 0:
         return np.nan, np.nan
     dm = d.mean() / np.sqrt(lrv / n)
-    return float(dm), float(stats.t.cdf(dm, df=n - 1))
+    p = 2 * stats.t.sf(abs(dm), df=n - 1) if two_sided else stats.t.cdf(dm, df=n - 1)
+    return float(dm), float(p)
 
 
 def regression_metrics(y: np.ndarray, p: np.ndarray, horizon: int) -> dict:

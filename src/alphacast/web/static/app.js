@@ -45,6 +45,8 @@
   const MINUS = "−";
   const sgn = (v, d = 1) => `${v >= 0 ? "+" : MINUS}${Math.abs(v).toFixed(d)}%`;
   const pct = (v, d = 0) => `${(v * 100).toFixed(d)}%`;
+  // a probability beyond the outermost forecast quantiles is a bound ("<2.5%"), never "0%"
+  const pb = (v, b, d = 0) => (b ? `${b === "<" ? "&lt;" : "&gt;"}${pct(v, 1)}` : pct(v, d));
   const axisNum = (v) => String(+(+v).toPrecision(3));
   const num = (v, d = 0) => (+v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace("-", MINUS);
   function pill(v, eps = 0.05) {
@@ -89,13 +91,26 @@
     return dd < 7 ? `${dd}d ${h % 24}h ago` : `${dd} days ago`;
   }
   const agoEl = (t) => `<span class="tnum" data-ago="${t}">${ago(t)}</span>`;
-  // A daily row is labelled by its date (00:00 UTC) but its close is the last price of that day.
+  // A daily row is labelled by its UTC date, but its close is that day's last pool snapshot (about 21:10 UTC).
+  // Forecasts carry the snapshot times (obs, tobs); older bundles only the labels, so the close falls at the day's end.
   const DAY = 86400000;
-  const closeT = (label) => label + DAY;
-  // the daily forecast whose close is the next one still ahead of time t
-  const nextRow = (f, t) => f.find((r) => closeT(T(r.target)) > t);
-  const dataTo = () => `end of ${dLong(T(D.meta.asof))}`;
-  const updated = () => (D.meta.made ? ` · updated ${agoEl(T(D.meta.made))}` : "");
+  const closeOff = () => { const r = (D.forecast["1d"] || [])[0]; return r && r.obs ? T(r.obs) - T(r.asof) : DAY; };
+  const closeT = (label) => label + closeOff();
+  const obsT = (r) => (r.tobs ? T(r.tobs) : closeT(T(r.target)));  // the snapshot a forecast is for
+  const originT = (r) => (r.obs ? T(r.obs) : closeT(T(r.asof)));  // the snapshot it is built on
+  // the daily forecast whose target snapshot is the next one still ahead of time t
+  const nextRow = (f, t) => f.find((r) => obsT(r) > t);
+  const stamp = (t) => `${dShort(t)}, ${hhmm(t)} UTC`;
+  const issuedT = () => { const i = D.meta.issued || D.meta.made; return i ? T(i) : null; };
+  const dataTo = () => { const r = (D.forecast["1d"] || [])[0];
+    return r && r.obs ? `${stamp(T(r.obs))} · block #${num(r.obs_block)}` : `end of ${dLong(T(D.meta.asof))}`; };
+  const updated = () => (issuedT() ? ` · issued ${agoEl(issuedT())}` : "");
+  const period = () => (D.meta.oos ? `${dLong(T(D.meta.oos[0]))} – ${dLong(T(D.meta.oos[1]))}` : "");
+  // the edge counts as solid when its 95% block-bootstrap interval stays above zero
+  const hasCI = (r) => r.lo !== null && r.lo !== undefined;
+  const solidEdge = (r) => (hasCI(r) ? r.lo > 0 : r.p !== null && r.p < 0.05);
+  const ci = (r) => (hasCI(r) ? `<small class="ci">${sgn(r.lo * 100)} to ${sgn(r.hi * 100)}</small>` : "");
+  const isOracle = (k) => k === "sign_oracle_7d" || k === "oracle_upper_bound";
   // countdown to the next scheduled forecast run (forecast.yml: daily at 00:23 UTC)
   function until(t) {
     let s = Math.round((t - Date.now()) / 1000);
@@ -106,7 +121,7 @@
   }
   const untilEl = (t) => `<span class="tnum" data-until="${t}">${until(t)}</span>`;
   function nextRun() {
-    const base = D.meta.made ? T(D.meta.made) : Date.now();
+    const base = issuedT() || Date.now();
     let t = Math.floor(base / DAY) * DAY + 23 * 60000;
     while (t <= base) t += DAY;
     return t;
@@ -202,14 +217,14 @@
 
   // parts of a page that follow the chain: re-rendered in place (outerHTML) on every live update
   function heroStat() {
-    const s = lv(), c0 = snap(), asof = T(D.meta.asof);
+    const s = lv(), c0 = snap();
     if (!s) {
       const wait = lstatus() === "loading" ? " · reading the chain…" : "";
-      return `<div class="stat" data-live="hero"><div class="l">Price the forecast starts from<small>TAO per alpha · close of ${dLong(asof)}${wait}</small></div><div class="r">${tau(c0)}</div></div>`;
+      return `<div class="stat" data-live="hero"><div class="l">Price the forecast starts from<small>TAO per alpha · pool snapshot ${dataTo()}${wait}</small></div><div class="r">${tau(c0)}</div></div>`;
     }
     const r = nextRow(D.forecast["1d"], ltime(s));
     const where = r ? (s.price < q(r, 0.1) ? "below" : s.price > q(r, 0.9) ? "above" : "inside")
-      + ` the 80% range for ${dShort(T(r.target))}` : "";
+      + ` the 80% range for ${stamp(obsT(r))}` : "";
     return `<div class="stat" data-live="hero"><div class="l"><span class="live ${lstatus() === "live" ? "pulsing" : "off"}">Price now</span>
       <small>Block #${num(s.block)} · ${agoEl(ltime(s))}${where ? `<br>${sgn(chg(s.price, c0))} since the forecast, ${where}` : ""}</small></div>
       <div class="r">${tickEl("hero-price", s.price, "tau")}</div></div>`;
@@ -235,17 +250,17 @@
     const pad = (hi0 - lo0) * 0.04, lo = lo0 - pad, hi = hi0 + pad, x = (v) => (100 * (v - lo)) / (hi - lo);
     const c0 = rows[0].last;
     const body = rows.map((r) => {
-      const t = T(r.target);
+      const t = obsT(r);
       const w = freq === "1d" ? whenD(r.h) : `In ${4 * r.h} hours`;
-      const sub = freq === "1d" ? dShort(t) : `${dShort(t)}, ${hhmm(t)} UTC`;
+      const sub = stamp(t);
       const bar = `<div class="rb"><div class="r95" style="left:${x(q(r, 0.025))}%;width:${x(q(r, 0.975)) - x(q(r, 0.025))}%"></div>
         <div class="r80" style="left:${x(q(r, 0.1))}%;width:${x(q(r, 0.9)) - x(q(r, 0.1))}%"></div>
         <div class="now" style="left:${x(c0)}%"></div><div class="med" style="left:${x(r.median)}%"></div></div>`;
       return `<tr><td><span class="strong">${w}</span><span class="sub">${sub}</span></td><td class="strong">${tau(r.median)}</td>
         <td>${pill(chg(r.median, c0))}</td><td class="tnum" style="color:var(--text-2)">${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}</td>
-        <td style="width:34%">${bar}</td><td class="r strong">${pct(r.p_up)}</td></tr>`;
+        <td style="width:34%">${bar}</td><td class="r strong">${pb(r.p_up, r.p_up_b)}</td></tr>`;
     }).join("");
-    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th>Horizon</th><th>Median</th><th>Change</th>
+    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th title="Each target is the pool snapshot at the time shown (UTC)">Horizon</th><th>Median</th><th>Change</th>
       <th title="The price should land in this range 8 times out of 10">80% range</th><th>On a shared scale</th>
       <th class="r" title="Probability the price ends above today's">Chance up</th></tr></thead><tbody>${body}</tbody></table></div>
       <div class="legend" style="margin-top:14px"><span><i class="bx" style="background:rgba(var(--c-blue-rgb),.62)"></i>80% range</span>
@@ -258,15 +273,15 @@
     const unit = (h) => (freq === "1d" ? `${h} day${h > 1 ? "s" : ""}` : `${4 * h} hours`);
     const prog = (v, target) => `<div class="prog"><div class="bar"><i style="width:${v * 100}%"></i><u style="left:${target}%"></u></div><span>${pct(v, 1)}</span></div>`;
     const body = rows.map((r) => `<tr><td class="strong">${unit(r.h)}</td><td>${prog(r.cov80, 80)}</td><td>${prog(r.cov95, 95)}</td>
-      <td class="r">${r.w80.toFixed(1)}%</td><td class="r">${r.mape.toFixed(2)}%</td><td class="r strong">${sgn(r.skill * 100)}</td>
-      <td class="r">${r.p !== null && r.p < 0.05 ? '<span class="badge yes">yes</span>' : '<span class="badge no">not yet</span>'}</td></tr>`).join("");
+      <td class="r">${r.w80.toFixed(1)}%</td><td class="r">${r.mape.toFixed(2)}%</td><td class="r strong">${sgn(r.skill * 100)}${ci(r)}</td>
+      <td class="r">${solidEdge(r) ? '<span class="badge yes">yes</span>' : '<span class="badge no">within noise</span>'}</td></tr>`).join("");
     return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Horizon</th>
       <th title="How often the real price landed inside the 80% range. Close to 80% (the tick) means the ranges are honest.">80% range held</th>
       <th title="How often the real price landed inside the 95% range. Close to 95% means honest.">95% range held</th>
       <th class="r" title="Average width of the 80% range as a share of the price. Narrower is more useful.">Typical 80% width</th>
       <th class="r" title="Typical distance between the median forecast and the real price.">Median miss</th>
-      <th class="r" title="CRPS skill: how much better the whole forecast distribution scored than a random walk with historical volatility. Above 0 beats it.">vs random walk</th>
-      <th class="r" title="Diebold-Mariano test on CRPS: yes when p < 0.05, i.e. the edge is unlikely to be luck.">Solid?</th>
+      <th class="r" title="CRPS skill vs the tougher of two random-walk baselines that re-estimate their spread at every forecast origin. Above 0 beats it. Underneath: the 95% block-bootstrap interval.">vs baseline</th>
+      <th class="r" title="Yes when the 95% bootstrap interval for the skill stays above 0.">Solid?</th>
       </tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
@@ -286,7 +301,7 @@
     AC.xy($(".ch", el), {
       height: 380, series, label: "Forecast skill by horizon",
       x: { type: "linear", min: hs[0] - 0.25, max: hs[hs.length - 1] + 0.25, ticks: hs, fmt: (h) => (freq === "1d" ? `${h}d` : `${4 * h}h`), title: freq === "1d" ? "days ahead" : "hours ahead" },
-      y: { fmt: (v) => `${v > 0 ? "+" : v < 0 ? MINUS : ""}${Math.abs(v)}%`, title: "CRPS skill vs random walk" },
+      y: { fmt: (v) => `${v > 0 ? "+" : v < 0 ? MINUS : ""}${Math.abs(v)}%`, title: "CRPS skill vs baseline" },
       hlines: [{ y: 0, dash: "3 4" }], hoverX: hs,
       tooltip: (i, h) => ({
         title: unit(h),
@@ -304,13 +319,19 @@
     const lo95 = q(r7, 0.025), hi95 = q(r7, 0.975), span = hi95 - lo95, pos = (v) => (100 * (v - lo95)) / span;
     const nModels = Object.keys(r1.weights || {}).length;
     const acc = D.metrics.filter((r) => r.freq === "1d" && r.model === D.meta.headline).sort((a, b) => a.h - b.h);
-    const solid = acc.filter((r) => r.p !== null && r.p < 0.05).map((r) => r.h);
+    const solid = acc.filter(solidEdge).map((r) => r.h);
+    const solid4h = D.metrics.filter((r) => r.freq === "4h" && r.model === D.meta.headline && solidEdge(r)).map((r) => r.h * 4);
+    const edge = solid.length
+      ? [`${Math.max(...solid)} day${Math.max(...solid) > 1 ? "s" : ""}`, "The longest daily horizon whose 95% interval for the skill stays above 0."]
+      : solid4h.length
+        ? [`${Math.max(...solid4h)} hours`, "On the 4-hour grid, where the 95% interval stays above 0. No daily horizon clears 0 yet."]
+        : ["none yet", "No horizon's 95% interval for the skill stays above 0."];
     const rN = nextRow(f, Date.now()) || r7;  // the first forecast day still ahead (tomorrow, when the forecast is fresh)
 
     const hero = `<section class="hero"><div class="hero-grid"><div>
         <div class="eyebrow">Bottom line · next 7 days</div>
         <div class="big"><small>τ</small>${r7.median.toFixed(6)}</div>
-        <div class="meta">Expected price on <b style="color:var(--text)">${dShort(T(r7.target))}</b> ${pill(chg(r7.median, c0))}</div>
+        <div class="meta">Expected price on <b style="color:var(--text)">${dShort(obsT(r7))}</b> ${pill(chg(r7.median, c0))}</div>
         <p class="lead">An <b>80% chance</b> it lands between <b>${tau(q(r7, 0.1), 5)}</b> and <b>${tau(q(r7, 0.9), 5)}</b>,
           that is ${sgn(chg(q(r7, 0.1), c0), 0)} to ${sgn(chg(q(r7, 0.9), c0), 0)} from today.</p>
         <div class="ruler" aria-hidden="true"><div class="track">
@@ -321,13 +342,13 @@
           <div class="ticks"><span style="left:${pos(q(r7, 0.1))}%"><b>${q(r7, 0.1).toFixed(5)}</b>10th pct</span>
           ${Math.min(Math.abs(pos(c0) - pos(q(r7, 0.1))), Math.abs(pos(c0) - pos(q(r7, 0.9)))) > 17 ? `<span style="left:${pos(c0)}%"><b>${c0.toFixed(5)}</b>today</span>` : ""}
           <span style="left:${pos(q(r7, 0.9))}%"><b>${q(r7, 0.9).toFixed(5)}</b>90th pct</span></div></div>
-        <p class="muted">The direction is ${leaning(r7.p_up)} (${pct(r7.p_up)} chance of ending higher). Treat the ranges as the
+        <p class="muted">The direction is ${leaning(r7.p_up)} (${pb(r7.p_up, r7.p_up_b)} chance of ending higher). Treat the ranges as the
           useful part: in backtests they held about as often as promised, while day-to-day direction stayed close to a coin flip.</p>
       </div><div class="hero-side">
         ${heroStat()}
-        <div class="stat"><div class="l">Next forecast close<small>${dShort(T(rN.target))} · 80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}</div></div>
-        <div class="stat"><div class="l">Chance of ending higher<small>after 7 days</small></div><div class="r">${pct(r7.p_up)}<div class="meter"><i style="width:${r7.p_up * 100}%"></i></div></div></div>
-        <div class="stat"><div class="l">A 10%+ move in 7 days<small>chance of ending ≥10% below · above today</small></div><div class="r">${pct(r7.p_dn10)} ↓ · ${pct(r7.p_up10)} ↑</div></div>
+        <div class="stat"><div class="l">Next forecast close<small>${stamp(obsT(rN))} · 80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}</div></div>
+        <div class="stat"><div class="l">Chance of ending higher<small>after 7 days</small></div><div class="r">${pb(r7.p_up, r7.p_up_b)}<div class="meter"><i style="width:${r7.p_up * 100}%"></i></div></div></div>
+        <div class="stat"><div class="l">A 10%+ move in 7 days<small>chance of ending ≥10% below · above today</small></div><div class="r">${pb(r7.p_dn10, r7.p_dn10_b)} ↓ · ${pb(r7.p_up10, r7.p_up10_b)} ↑</div></div>
       </div></div></section>`;
 
     const fan = (el) => {
@@ -339,7 +360,7 @@
         ${lv() ? '<span><i class="dt" style="background:var(--up)"></i>Live price now</span>' : ""}</div><div class="ch"></div>`;
       const dd = D.daily, n = dd.date.length, k = Math.min(n, state.fanSpan);
       const hx = dd.date.slice(n - k).map((d) => closeT(dayT(d))), hy = dd.close.slice(n - k);
-      const x0 = closeT(T(f[0].asof)), fx = [x0, ...f.map((r) => closeT(T(r.target)))];
+      const x0 = originT(f[0]), fx = [x0, ...f.map(obsT)];
       const band = (a, b, alpha) => ({ x: fx, lo: [c0, ...f.map((r) => q(r, a))], hi: [c0, ...f.map((r) => q(r, b))], alpha });
       const mk = () => {
       const s = lv(), tl = s && ltime(s), up = upColor();
@@ -362,16 +383,16 @@
             const r = nextRow(f, tl);
             return { title: `Now · ${dShort(t)}, ${hhmm(t)} UTC`, rows: [{ color: up, label: "Live price", value: tau(s.price) },
               { label: "Since the forecast", value: sgn(chg(s.price, c0)) },
-              ...(r ? [{ label: `80% range, ${dShort(T(r.target))}`, value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` }] : [])],
+              ...(r ? [{ label: `80% range, ${dShort(obsT(r))}`, value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` }] : [])],
               note: `Read from block #${num(s.block)}` };
           }
-          if (i < hx.length) return { title: `Close of ${dShort(t - DAY)}`, rows: [{ color: AC.palette().blue, label: "Actual", value: tau(hy[i]) }] };
+          if (i < hx.length) return { title: `Close of ${dShort(t - closeOff())}`, rows: [{ color: AC.palette().blue, label: "Actual", value: tau(hy[i]) }] };
           const r = f[i - hx.length];
-          return { title: `Close of ${dShort(t - DAY)} · ${whenD(r.h)}`, rows: [
+          return { title: `${stamp(t)} · ${whenD(r.h)}`, rows: [
             { color: AC.palette().orange, label: "Median", value: tau(r.median) },
             { label: "80% range", value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` },
             { label: "95% range", value: `${q(r, 0.025).toFixed(5)} – ${q(r, 0.975).toFixed(5)}` },
-            { label: "Chance up", value: pct(r.p_up) }] };
+            { label: "Chance up", value: pb(r.p_up, r.p_up_b) }] };
         },
       };
       };
@@ -381,7 +402,7 @@
 
     const lvls = [0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.975];
     const qtab = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Horizon</th>${lvls.map((l) => `<th class="r">${+(l * 100).toFixed(1)}%</th>`).join("")}</tr></thead>
-      <tbody>${f.map((r) => `<tr><td><span class="strong">${whenD(r.h)}</span><span class="sub">${dShort(T(r.target))}</span></td>${lvls.map((l) =>
+      <tbody>${f.map((r) => `<tr><td><span class="strong">${whenD(r.h)}</span><span class="sub">${stamp(obsT(r))}</span></td>${lvls.map((l) =>
         `<td class="r ${l === 0.5 ? "strong" : ""}">${q(r, l).toFixed(6)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 
     const weights = (el) => {
@@ -394,17 +415,18 @@
 
     return `<div class="view">${head("7-day <em>outlook</em>",
       "Where the SN61 alpha price is likely to be over the next week, shown as ranges rather than a single guess. Built from on-chain pool data and tested day by day without look-ahead.",
-      [`Data to <b>${dataTo()}</b>${updated()}`, `Next update ${untilEl(nextRun())}`, `<b>${nModels}</b> models combined`,
+      [`Built on the pool snapshot <b>${dataTo()}</b>`, ...(issuedT() ? [`Issued <b>${stamp(issuedT())}</b> · ${agoEl(issuedT())}`] : []),
+        `Next update ${untilEl(nextRun())}`, `<b>${nModels}</b> models combined`,
         ...(D.meta.n_oos ? [`Backtested on <b>${D.meta.n_oos}</b> out-of-sample days`] : [])])}
       ${hero}
       ${sec("The week ahead", "Median forecast and the range the price should land in, for each of the next 7 days.")}
       <div class="card">${rangeTable(f, "1d")}</div>
       <div class="card">${island("isl-fan", fan)}</div>
-      ${sec("How reliable have these ranges been?", "Scored on every day of the out-of-sample backtest. Hover a column name for what it means.")}
+      ${sec("How reliable have these ranges been?", `Walk-forward backtest${period() ? `, ${period()}` : ""}: every day scored without look-ahead. For forecasts scored after they were published, see the <a href="#/track">track record</a>.`)}
       <div class="grid g3">
         ${kpi("80% ranges held, 1 day ahead", acc[0] ? pct(acc[0].cov80) : "n/a", "Target 80%. Close means the ranges are honest.", "shield", true)}
-        ${kpi("Better than a random walk, 1 day", acc[0] ? sgn(acc[0].skill * 100) : "n/a", "CRPS skill; above 0 beats the standard baseline.", "target")}
-        ${kpi("Edge is statistically solid up to", solid.length ? `${Math.max(...solid)} day${Math.max(...solid) > 1 ? "s" : ""}` : "n/a", "Beyond that the forecast is about as good as the baseline.", "range")}
+        ${kpi("Better than the baseline, 1 day", acc[0] ? sgn(acc[0].skill * 100) : "n/a", `CRPS skill vs the tougher of two adaptive random walks${acc[0] && hasCI(acc[0]) ? `; 95% interval ${sgn(acc[0].lo * 100)} to ${sgn(acc[0].hi * 100)}` : ""}.`, "target")}
+        ${kpi("Edge holds up to", edge[0], edge[1], "range")}
       </div>
       <div class="card">${accuracyTable("1d")}</div>
       ${more("How the headline forecast is blended", "· model weights per horizon", island("isl-w", weights))}
@@ -417,11 +439,11 @@
     const f = D.forecast["4h"];
     if (!f || !f.length) return head("Next 24 hours", "No intraday forecast yet. Run <code>alphacast train-prob --intraday</code>.");
     const c0 = f[0].last, t0 = T(f[0].asof), last = f[f.length - 1];
-    const cards = f.map((r) => kpi(`In ${4 * r.h} hours · ${hhmm(T(r.target))} UTC`, tau(r.median),
-      `${pill(chg(r.median, c0))} 80% range ${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)} · ${pct(r.p_up)} chance up`, "clock")).join("");
+    const cards = f.map((r) => kpi(`In ${4 * r.h} hours · ${hhmm(obsT(r))} UTC`, tau(r.median),
+      `${pill(chg(r.median, c0))} 80% range ${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)} · ${pb(r.p_up, r.p_up_b)} chance up`, "clock")).join("");
     return `<div class="view">${head("Next <em>24 hours</em>", "A short-range outlook built on 4-hour on-chain bars.",
-      [`Data to <b>${dLong(t0)}, ${hhmm(t0)} UTC</b>${updated()}`])}
-      ${callout("Next 24 hours", `By <b>${dShort(T(last.target))}, ${hhmm(T(last.target))} UTC</b> the price should most likely sit between
+      [`Built on the pool snapshot <b>${stamp(t0)}${f[0].obs_block ? ` · block #${num(f[0].obs_block)}` : ""}</b>${updated()}`])}
+      ${callout("Next 24 hours", `By <b>${stamp(obsT(last))}</b> the price should most likely sit between
         <b>${tau(q(last, 0.1), 5)}</b> and <b>${tau(q(last, 0.9), 5)}</b> (80% range, ${sgn(chg(q(last, 0.1), c0))} to ${sgn(chg(q(last, 0.9), c0))}).`,
         "Built on 4-hour bars. Best used as a guide to how much the price may swing, not to which way it will go.", "clock")}
       <div class="grid g4" style="margin-top:18px">${priceKpi("kpi-intra")}${cards}</div>
@@ -429,7 +451,7 @@
       <div class="card">${rangeTable(f, "4h")}</div>
       ${sec("How reliable the intraday ranges have been", "Out-of-sample scores of the headline intraday forecast.")}
       <div class="card">${accuracyTable("4h")}</div>
-      <div class="card">${cardH("Accuracy by horizon, per model", "Above 0 beats a random walk. Click a name to hide or show it.")}${island("isl-sk4", (el) => skillChart(el, "4h"))}</div>
+      <div class="card">${cardH("Accuracy by horizon, per model", "Above 0 beats the tougher baseline. Click a name to hide or show it.")}${island("isl-sk4", (el) => skillChart(el, "4h"))}</div>
     </div>`;
   }
 
@@ -507,23 +529,24 @@
     const compare = (el) => {
       const h = state.accH, P = AC.palette();
       const ms = D.metrics.filter((r) => r.freq === "1d" && r.h === h).sort((a, b) => b.skill - a.skill);
+      const base = (metric("1d", h, D.meta.headline) || {}).base || "rw_historical";
       const maxAbs = Math.max(...ms.map((r) => Math.abs(r.skill))) || 1;
       const dbar = (v) => { const w = (Math.abs(v) / maxAbs) * 50; return `<span class="dbar"><u></u><i style="${v >= 0 ? `left:50%;width:${w}%;background:${P.blue}` : `right:50%;width:${w}%;background:${P.red}`}"></i></span>`; };
       el.innerHTML = `<div class="grid g-7-5" style="align-items:start">
         <div class="card">${cardH("All models at this horizon", "Best first. The headline forecast is highlighted.")}
-          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Model</th><th title="CRPS skill vs the random walk">Skill</th>
-          <th class="r" title="Diebold-Mariano test vs the random walk; < 0.05 = solid">p-value</th><th class="r" title="Target 80%">80% held</th>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Model</th><th title="CRPS skill vs the tougher baseline at this horizon; underneath, the 95% block-bootstrap interval">Skill</th>
+          <th class="r" title="Two-sided Diebold-Mariano test vs the tougher baseline; in brackets, Holm-adjusted for testing the model at every horizon">p-value</th><th class="r" title="Target 80%">80% held</th>
           <th class="r" title="Average width of the 80% range">80% width</th></tr></thead><tbody>${ms.map((r) => `<tr class="${r.model === D.meta.headline ? "hl" : ""}">
             <td class="strong"><span class="sw" style="background:${modelColor(r.model)}"></span>${esc(label(r.model))}</td>
-            <td class="tnum" style="white-space:nowrap">${dbar(r.skill)}${sgn(r.skill * 100)}</td>
-            <td class="r">${r.p === null ? '<span class="badge gold">baseline</span>' : r.p < 0.05 ? `<span class="badge yes">${r.p.toFixed(3)}</span>` : r.p.toFixed(3)}</td>
+            <td class="tnum" style="white-space:nowrap">${dbar(r.skill)}${sgn(r.skill * 100)}${ci(r)}</td>
+            <td class="r">${r.model === base || r.p === null ? '<span class="badge gold">baseline</span>' : `${solidEdge(r) ? `<span class="badge yes">${r.p < 0.001 ? "<0.001" : r.p.toFixed(3)}</span>` : r.p.toFixed(3)}${r.p_holm !== null && r.p_holm !== undefined ? `<small class="ci">(${r.p_holm.toFixed(3)})</small>` : ""}`}</td>
             <td class="r">${pct(r.cov80, 1)}</td><td class="r">${r.w80.toFixed(1)}%</td></tr>`).join("")}</tbody></table></div></div>
         <div class="card">${cardH("Calibration", "On the dotted diagonal = honest probabilities.")}<div class="legend" style="margin-bottom:8px">
           <span><i class="ln" style="background:${modelColor(D.meta.headline)}"></i>${esc(label(D.meta.headline))}</span>
-          <span><i class="ln" style="background:${P.neutral}"></i>${esc(label(D.meta.baseline))}</span><span><i class="dash"></i>perfect</span></div><div class="ch"></div></div></div>`;
+          <span><i class="ln" style="background:${P.neutral}"></i>${esc(label(base))}</span><span><i class="dash"></i>perfect</span></div><div class="ch"></div></div></div>`;
       const cal = (D.calibration["1d"] || {})[String(h)] || {};
       const lv = (cal[D.meta.headline] || []).map((p) => p[0]);
-      const ser = [D.meta.headline, D.meta.baseline].filter((m) => cal[m]).map((m) => ({
+      const ser = [D.meta.headline, base].filter((m) => cal[m]).map((m) => ({
         name: m, x: cal[m].map((p) => p[0]), y: cal[m].map((p) => p[1]), color: m === D.meta.headline ? modelColor(m) : P.neutral, width: 2, markers: true, r: 3 }));
       AC.xy($(".ch", el), {
         height: 340, label: "Calibration", x: { type: "linear", min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1], fmt: (v) => `${v * 100}%`, title: "forecast quantile level" },
@@ -551,14 +574,60 @@
       const imp = (pt.importance[String(state.ptH)] || []).map(([f, g]) => ({ label: f, value: g }));
       if (imp.length) AC.hbar($(".ch", el), { rows: imp, rowH: 26, fmt: (v) => v.toFixed(3), valueLabel: "gain", label: "Feature importance" });
     };
-    return `<div class="view">${head("Model <em>accuracy</em>", "How every model scored out of sample, and how the headline forecast is put together.")}
+    const fl = D.flows, flRows = (rs) => rs.map((r) => `<tr><td class="strong">${r.freq === "1d" ? `${r.h} day${r.h > 1 ? "s" : ""}` : `${4 * r.h} hours`}</td>
+      <td class="r strong">${sgn(r.gain * 100, 2)}</td><td class="r">${sgn(r.lo95 * 100, 2)} to ${sgn(r.hi95 * 100, 2)}</td><td class="r">${r.dm_p < 0.001 ? "<0.001" : r.dm_p.toFixed(3)}</td></tr>`).join("");
+    const flowTbl = (title, rs) => `<div><h3 style="margin:0 0 8px;font-size:14px">${title}</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Horizon</th>
+      <th class="r" title="1 − CRPS with flows / CRPS without. Above 0 = the flow information improved the forecast.">Gain from flows</th><th class="r">95% interval</th><th class="r" title="Two-sided Diebold-Mariano">p-value</th></tr></thead>
+      <tbody>${flRows(rs)}</tbody></table></div></div>`;
+    const flows = fl ? `${sec("Do flows help forecast the next move?", "Net TAO flow and the price move together by construction: TAO entering the pool lifts its price in the same block. The forecasting question is whether flows known <i>at the forecast origin</i> improve the next distribution. Same model, same folds, with and without the flow features.")}
+      <div class="card"><div class="grid g2" style="align-items:start">${flowTbl("Quantile regression ± net flow and turnover", fl.quantile_regression)}
+      ${fl.chronos_covariates && fl.chronos_covariates.length ? flowTbl("Chronos-3 mini ± covariates (flow, turnover, TAO/USD, gate)", fl.chronos_covariates) : ""}</div></div>` : "";
+    return `<div class="view">${head("Model <em>accuracy</em>", "How every model scored out of sample, and how the headline forecast is put together.",
+      [...(period() ? [`Walk-forward backtest <b>${period()}</b>`] : []), `Forecasts scored after publication: <a href="#/track">track record</a>`])}
       ${callout("How the forecasts are scored", `Every model forecasts a full range of outcomes and is scored with <b>CRPS</b>, which rewards ranges that are both tight and right.
-        "Skill" is how much better a model scored than a random walk that only knows past volatility; above 0 beats it.`,
-        "The headline forecast blends the models with weights chosen out of sample, so it is never tuned on the days it is scored on.", "target")}
-      <div class="card">${cardH("Forecast skill by horizon", "Thick line = the combined headline forecast; dotted line = the random walk. Click a name to hide or show it.")}${island("isl-sk1", (el) => skillChart(el, "1d"))}</div>
+        "Skill" is how much better a model scored than the <b>tougher of two baselines</b>: random walks whose spread is re-estimated at every forecast origin, one from the past year's moves and one from exponentially weighted recent volatility. Above 0 beats both.`,
+        "Intervals are 95% block-bootstrap intervals over week-long blocks. The headline blends the models with weights chosen out of sample, so it is never tuned on the days it is scored on.", "target")}
+      <div class="card">${cardH("Forecast skill by horizon", "Thick line = the combined headline forecast; dotted line = the tougher baseline. Click a name to hide or show it.")}${island("isl-sk1", (el) => skillChart(el, "1d"))}</div>
       ${sec("Compare models at one horizon", "", seg("accH", "isl-cmp", hs.map((h) => [h, `${h} day${h > 1 ? "s" : ""}`])))}
       ${island("isl-cmp", compare)}
+      ${flows}
       ${more("Point-forecast models", "· the original single-number stack: leaderboard and drivers", island("isl-pt", point))}
+    </div>`;
+  }
+
+  // ------------------------------------------------------------------ page: track record
+  function pageTrack() {
+    const t = D.track;
+    const intro = "Every forecast is saved exactly as it was published, then scored once the pool snapshot it forecast exists. Unlike the backtest, nothing here could have seen the outcome.";
+    if (!t || !t.n_issued) {
+      return `<div class="view">${head("Track <em>record</em>", intro)}
+        ${callout("Recording starts with the next daily run", `The daily job (00:23 UTC) appends its forecasts to <code>ledger/issued.csv</code> and scores matured ones into <code>ledger/outcomes.csv</code>, both committed by the bot, so git time-stamps every row.`, "", "shield")}</div>`;
+    }
+    const unit = (r) => (r.freq === "1d" ? `${r.h} day${r.h > 1 ? "s" : ""}` : `${4 * r.h} hours`);
+    const few = (r) => (r.scored || 0) < t.min_judge;
+    const by = [...t.by_horizon].sort((a, b) => (a.freq === b.freq ? a.h - b.h : a.freq === "4h" ? -1 : 1));
+    const val = (r, v, f) => (r.scored ? f(v) : "–");
+    const body = by.map((r) => `<tr><td class="strong">${unit(r)}</td><td class="r">${r.issued}</td><td class="r">${r.scored}</td><td class="r">${r.pending}</td>
+      <td class="r">${val(r, r.cov80, (v) => pct(v))}</td><td class="r">${val(r, r.cov95, (v) => pct(v))}</td><td class="r">${val(r, r.w80, (v) => `${v.toFixed(1)}%`)}</td>
+      <td class="r strong">${r.scored ? sgn(r.skill * 100) : "–"}</td><td class="r">${r.scored ? (few(r) ? '<span class="badge no">too few to judge</span>' : '<span class="badge yes">enough to judge</span>') : ""}</td></tr>`).join("");
+    const rows = (t.rows || []).map((r) => {
+      const res = r.realised_price !== null && r.realised_price !== undefined;
+      return `<tr><td><span class="strong">${r.freq === "1d" ? whenD(r.horizon) : `${4 * r.horizon} hours ahead`}</span><span class="sub">issued ${stamp(T(r.issued))}</span></td>
+        <td>${stamp(T(r.target_obs_time))}</td><td class="r">${(+r.q500).toFixed(6)}</td><td class="r" style="color:var(--text-2)">${(+r.q100).toFixed(5)} – ${(+r.q900).toFixed(5)}</td>
+        <td class="r strong">${res ? (+r.realised_price).toFixed(6) : '<span class="badge no">pending</span>'}</td>
+        <td class="r">${res ? (r.in80 ? '<span class="badge yes">inside</span>' : '<span class="badge gold">outside</span>') : ""}</td></tr>`;
+    }).join("");
+    return `<div class="view">${head("Track <em>record</em>", intro,
+      [`Specification <b>${esc(t.spec)}</b>`, `Since <b>${stamp(T(t.since))}</b>`, `<b>${t.n_issued}</b> issued · <b>${t.n_scored}</b> scored · ${t.n_pending} pending`,
+        `Daily runs missed: <b>${t.runs_missed}</b> of ${t.runs_expected}`])}
+      ${callout("Two views of accuracy", `The <a href="#/accuracy">backtest</a>${period() ? ` (${period()})` : ""} replays history without look-ahead. This page only counts forecasts that were public before their outcome.
+        Below ${t.min_judge} scored forecasts per horizon, coverage and skill are too noisy to judge.`, "Skill is vs the tougher of the two random-walk baselines, whose own forecasts are saved with each issue.", "shield")}
+      <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Horizon</th><th class="r">Issued</th><th class="r">Scored</th><th class="r">Pending</th>
+        <th class="r" title="Share of scored forecasts whose 80% range held. Target 80%.">80% held</th><th class="r" title="Target 95%.">95% held</th><th class="r">Avg 80% width</th>
+        <th class="r" title="CRPS skill vs the tougher baseline, on the scored forecasts only">vs baseline</th><th class="r"></th></tr></thead><tbody>${body}</tbody></table></div></div>
+      ${sec("Latest forecasts", "Newest target first. Prices in TAO per alpha.")}
+      <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Forecast</th><th>Target snapshot</th><th class="r">Median</th><th class="r">80% range</th>
+        <th class="r">Realised</th><th class="r">Inside 80%?</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     </div>`;
   }
 
@@ -567,12 +636,16 @@
     const sb = D.selling;
     if (!sb) return head("Miner strategy", "Run <code>alphacast backtest-selling</code>.");
     const N = D.meta.strategies, recv = sb.tao_received, vs = sb.vs_sell_daily_pct;
-    const real = Object.keys(recv).filter((k) => k !== "oracle_upper_bound");
+    const real = Object.keys(recv).filter((k) => !isOracle(k));
     const best = real.reduce((a, b) => (recv[b] > recv[a] ? b : a));
+    const tied = real.filter((k) => recv[best] / recv[k] - 1 < 0.005);  // within 0.5% of the best rule: a tie, not a winner
+    const top = (k) => tied.includes(k);
+    const listAnd = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs.join(""));
+    const badge = tied.length > 1 ? "tied best" : "best rule";
     const order = Object.keys(recv).sort((a, b) => recv[b] - recv[a]);
     const max = Math.max(...Object.values(recv));
-    const rows = order.map((k) => `<div class="strat ${k === best ? "best" : ""} ${k === "oracle_upper_bound" ? "ghost" : ""}">
-      <div class="n">${esc(N[k] || k)}${k === best ? ' <span class="badge gold">best rule</span>' : ""}<small>${k === "oracle_upper_bound" ? "not achievable: sells on the best days in hindsight" : k === "sell_daily" ? "baseline" : ""}</small></div>
+    const rows = order.map((k) => `<div class="strat ${top(k) ? "best" : ""} ${isOracle(k) ? "ghost" : ""}">
+      <div class="n">${esc(N[k] || k)}${top(k) ? ` <span class="badge gold">${badge}</span>` : ""}<small>${isOracle(k) ? "hindsight: holds while the next 7 days end higher, then sells everything; not an upper bound" : k === "sell_daily" ? "baseline" : ""}</small></div>
       <div class="bar"><i style="width:${(100 * recv[k]) / max}%"></i></div>
       <div class="v">${num(recv[k])} <small style="color:var(--text-3);font-weight:500">τ</small></div>
       <div style="text-align:right">${k === "sell_daily" ? '<span class="pill flat">baseline</span>' : pill(vs[k])}</div></div>`).join("");
@@ -583,12 +656,35 @@
       el.innerHTML = `<div class="ch"></div>`;
       AC.hbar($(".ch", el), { rows: rws, rowH: 46, fmt: (v) => sgn(v), tickFmt: (v) => `${v}%`, valueLabel: "vs selling daily", xTitle: "TAO received vs selling every day", label: "Selling rules compared" });
     };
-    return `<div class="view">${head("Miner <em>strategy</em>", "What the backtest says about when to sell mined alpha.")}
+    const rb = sb.robustness, rules = Object.keys(vs).filter((k) => k !== "sell_daily" && !isOracle(k));
+    const kinds = { fee_pct: (v) => `Fee ${v}% per sale`, daily_alpha: (v) => `${num(v)} alpha a day`,
+      delay_snapshots: (v) => (v ? `Sell ${v} snapshot${v > 1 ? "s" : ""} (${4 * v}h) after the close` : "Sell at the close itself (optimistic)") };
+    const be = sb.breakeven_cost_per_sale_tao || {}, sales = sb.sales || {};
+    const cases = rb ? [...rb.scenarios, ...rb.start_dates].map((c) => c.vs_sell_daily_pct) : [];
+    const guided = rules.filter((k) => k === "model_guided" || k === "dist_guided");
+    const beat = (ks) => cases.filter((c) => ks.some((k) => c[k] > 0));
+    const gBeat = beat(guided), gMax = Math.max(...cases.flatMap((c) => guided.map((k) => c[k] ?? -Infinity)));
+    const wk = cases.map((c) => c.sell_weekly).filter((v) => v !== undefined);
+    const summary = [
+      guided.length ? (gBeat.length ? `A forecast-guided rule beat selling daily in <b>${gBeat.length} of ${cases.length}</b> variations, by at most ${sgn(gMax, 2)}.`
+        : `No forecast-guided rule beat selling daily in any of the <b>${cases.length}</b> variations.`) : "",
+      wk.length ? `Weekly selling beat it in ${beat(["sell_weekly"]).length} (from ${sgn(Math.min(...wk), 1)} to ${sgn(Math.max(...wk), 1)}): a tie.` : "",
+      be.model_guided > 0 ? `The point-forecast rule would only catch up if every sale cost more than <b>${be.model_guided.toFixed(3)} τ</b>.` : "",
+      sales.sell_weekly && sales.sell_daily ? `Weekly selling makes ${num(sales.sell_weekly)} sales instead of ${num(sales.sell_daily)}, so a fixed cost per sale only helps it.` : "",
+    ].filter(Boolean).join(" ");
+    const robust = rb ? `${sec("Does the ordering hold?", `One subnet, one period, so the replay is rerun with fees, slower execution, different issuance sizes and later start dates.${sb.execution ? ` Base case: sales execute at the ${esc(sb.execution)}.` : ""}`)}
+      <div class="card"><p style="margin:0 0 12px">${summary}</p>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Variation</th>${rules.map((k) => `<th class="r">${esc(N[k] || k)}</th>`).join("")}</tr></thead><tbody>
+        ${rb.scenarios.map((s) => `<tr><td class="strong">${kinds[s.kind] ? kinds[s.kind](s.value) : esc(s.kind)}</td>${rules.map((k) => `<td class="r">${s.vs_sell_daily_pct[k] === undefined ? "–" : sgn(s.vs_sell_daily_pct[k], 2)}</td>`).join("")}</tr>`).join("")}
+        <tr><td class="strong">Later start dates that beat daily<span class="sub">of ${rb.start_dates.length}, each run to the end</span></td>${rules.map((k) => `<td class="r">${rb.start_summary[k] ? rb.start_summary[k].beats_daily : "–"}</td>`).join("")}</tr>
+        </tbody></table></div><p class="muted" style="margin:10px 0 0">TAO received vs selling daily under the same conditions. A fee proportional to each sale scales every rule equally, so the fee rows match.</p></div>` : "";
+    return `<div class="view">${head("Miner <em>strategy</em>", "What a replay of SN61 says about when to sell mined alpha.")}
       ${callout("The question", `A miner earns <b>${num(sb.daily_alpha)} alpha a day</b>. Over ${sb.days} days (${dLong(dayT(sb.period[0]))} to ${dLong(dayT(sb.period[1]))}), which selling rule turned it into the most TAO?`,
-        `Answer: <b>${esc(N[best] || best)}</b>. Holding lost ${Math.abs(vs.hold_until_end).toFixed(0)}%, and timing sales with the model did not beat simply selling daily.`, "gem")}
-      ${sec("TAO received by each rule", "Same mined alpha, different selling rules. Hatched = perfect hindsight, an upper bound no rule can reach.")}
+        `In this SN61 replay, ${tied.length > 1 ? `${listAnd(tied.map((k) => `<b>${esc((N[k] || k).toLowerCase())}</b>`))} were tied (within 0.5%) for the most TAO` : `<b>${esc(N[best] || best)}</b> earned the most TAO of the rules tested`}. Holding lost ${Math.abs(vs.hold_until_end).toFixed(0)}%, and timing sales with the forecasts did not beat selling daily.`, "gem")}
+      ${sec("TAO received by each rule", "Same mined alpha, different selling rules. Hatched = the seven-day sign oracle, a hindsight rule; other schedules, such as partial sales, could do better.")}
       <div class="card">${rows}</div>
       <div class="card">${cardH("Compared with selling every day", "Percentage more (or less) TAO than the daily-selling baseline.")}${island("isl-sell", chart)}</div>
+      ${robust}
       ${more("Raw backtest output", "· JSON", `<pre class="json">${esc(JSON.stringify(sb, null, 2))}</pre>`)}
     </div>`;
   }
@@ -690,6 +786,7 @@
     { id: "next-24h", group: "Forecast", title: "Next 24 hours", icon: "clock", render: pageIntraday },
     { id: "history", group: "Research", title: "Market history", icon: "history", render: pageHistory },
     { id: "accuracy", group: "Research", title: "Model accuracy", icon: "target", render: pageAccuracy },
+    { id: "track", group: "Research", title: "Track record", icon: "shield", render: pageTrack },
     { id: "miner", group: "Research", title: "Miner strategy", icon: "gem", render: pageMiner },
     { id: "analyst", group: "Assistant", title: "Ask the analyst", icon: "chat", render: pageAnalyst },
   ];
@@ -705,14 +802,14 @@
   }
   // sidebar card: the live pool price when the chain answers, else the snapshot the forecast was made from
   function pulse() {
-    const s = lv(), st = lstatus(), f = D.forecast["1d"] || [], r7 = f[f.length - 1], d = D.daily, n = d.date.length, asof = T(D.meta.asof);
+    const s = lv(), st = lstatus(), f = D.forecast["1d"] || [], r7 = f[f.length - 1], d = D.daily, n = d.date.length;
     const p = s ? s.price : snap(), c = chg24(s);
     const row = (k, v, title = "") => `<div class="row"${title ? ` title="${title}"` : ""}><span>${k}</span><b>${v}</b></div>`;
     const badge = s ? `<span class="live ${st === "live" ? "pulsing" : "off"}">${st === "live" ? "Live" : "Delayed"}</span>`
       : st === "loading" ? '<span class="live wait">Connecting</span>' : `<span class="live off">Snapshot</span>`;
     $("#pulse").innerHTML = `<div class="k"><span>SN${D.meta.netuid} alpha · TAO</span>${badge}</div>
       <div class="v">${s ? tickEl("side-price", p, "tau") : tau(p)}${c !== null ? pill(c) : ""}</div>
-      <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : `Close of ${dLong(asof)}`}</div>
+      <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : f.length ? `Snapshot of ${stamp(originT(f[0]))}` : ""}</div>
       <div class="spark" id="spark"></div>
       ${s && s.usd ? row("In US dollars", `$${(p * s.usd).toFixed(p * s.usd < 10 ? 3 : 2)}`, `At ${s.usd.toLocaleString("en-US")} USD per TAO (CoinGecko)`) : ""}
       ${s ? row("Pool depth", `${num(s.taoIn)} τ`, "TAO held in the subnet's liquidity pool") : ""}
@@ -722,7 +819,7 @@
   }
   // top-bar status: which block the numbers come from, and how long ago
   function chip() {
-    const s = lv(), st = lstatus(), asof = T(D.meta.asof), el = $("#asof-chip"), err = LIVE && LIVE.error;
+    const s = lv(), st = lstatus(), el = $("#asof-chip"), err = LIVE && LIVE.error;
     if (s && st === "live") {
       const since = Math.max(0, (Date.now() - ltime(s)) / 1000);
       el.innerHTML = `<span class="live pulsing"></span>Live · block <b>${tickEl("chip-block", s.block, "block")}</b> · ${agoEl(ltime(s))}`
@@ -730,7 +827,7 @@
     }
     else if (s) el.innerHTML = `<span class="live off"></span>Delayed · block <b>#${num(s.block)}</b> · ${agoEl(ltime(s))}`;
     else if (st === "loading") el.innerHTML = '<span class="live wait"></span>Reading the chain…';
-    else el.innerHTML = `<span class="live off"></span>Snapshot · data to <b>${dataTo()}</b>`;
+    else el.innerHTML = `<span class="live off"></span>Snapshot · <b>${dataTo()}</b>`;
     el.title = s ? `SN${D.meta.netuid} pool read from the Bittensor chain; refreshes every block (about 12 s)${err ? `. Last attempt failed: ${err}` : ""}`
       : err ? `The chain could not be reached (${err}); showing the snapshot the forecast was made from.` : "";
   }

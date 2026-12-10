@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from alphacast.config import PROJECT_ROOT, Settings, load_regimes
+from alphacast.evaluation.probabilistic import prob_text
 from alphacast.viz import charts
 
 CSS = """
@@ -50,12 +51,14 @@ def _distribution_sections(a: Path, daily: pd.DataFrame) -> list[str]:
     items = [("Last price", f"τ{f['last_close'].iloc[0]:.6f}", f"{pd.Timestamp(f['asof'].iloc[0]):%Y-%m-%d %H:%M} UTC")]
     for r in f[f["horizon"].isin([1, 3, 7])].itertuples():
         items.append((f"+{r.horizon} day median", f"τ{r.median_price:.6f}",
-                      f"80%: {r.q100:.5f}–{r.q900:.5f} · P(up) {r.prob_up:.0%} · P(−10%) {r.prob_down_10pct:.0%}"))
+                      f"80%: {r.q100:.5f}–{r.q900:.5f} · P(up) {prob_text(r.prob_up, getattr(r, 'prob_up_bound', ''))}"
+                      f" · P(−10%) {prob_text(r.prob_down_10pct, getattr(r, 'prob_down_10pct_bound', ''))}"))
     sk = pm[(pm["freq"] == "1d") & (pm["model"] == "combo_crps")].sort_values("horizon")
     acc = pd.DataFrame({"horizon (days)": sk["horizon"], "80% range held": sk["coverage80"],
                         "95% range held": sk["coverage95"], "avg 80% width %": sk["width80_pct"],
-                        "median abs error %": sk["median_mape_pct"], "CRPS skill vs RW": sk["crps_skill_vs_rw"],
-                        "DM p-value": sk["dm_pvalue_crps"]})
+                        "median abs error %": sk["median_mape_pct"],
+                        "CRPS skill vs stronger baseline": sk.get("crps_skill", sk["crps_skill_vs_rw"]),
+                        "DM p-value (two-sided)": sk["dm_pvalue_crps"]})
     out = ["<h2>Distribution forecast (headline)</h2>",
            '<p class="note">Median and probability ranges from a CRPS-weighted combination of '
            "GJR-GARCH filtered historical simulation, quantile regression, LightGBM quantile boosting and "
@@ -64,9 +67,10 @@ def _distribution_sections(a: Path, daily: pd.DataFrame) -> list[str]:
            _fig(charts.crps_skill(pm, "1d")), _fig(charts.calibration(pc, "1d", 1)), _fig(charts.calibration(pc, "1d", 7))]
     if (pm["freq"] == "4h").any():
         out += ["<h2>4-hour experiment</h2>", _fig(charts.crps_skill(pm, "4h")),
-                _table(pm[(pm["freq"] == "4h") & pm["model"].isin(["rw_historical", "combo_crps", "garch_fhs"])]
-                       [["horizon", "model", "crps_skill_vs_rw", "dm_pvalue_crps", "coverage80", "width80_pct",
-                         "median_r2_vs_rw", "median_direction_acc"]])]
+                _table(pm[(pm["freq"] == "4h") & pm["model"].isin(["rw_historical", "rw_ewma", "combo_crps", "garch_fhs"])]
+                       [[c for c in ["horizon", "model", "baseline", "crps_skill", "skill_lo95", "skill_hi95",
+                                     "crps_skill_vs_rw", "dm_pvalue_crps", "coverage80", "width80_pct",
+                         "median_r2_vs_rw", "median_direction_acc"] if c in pm]])]
     return out
 
 
@@ -108,7 +112,9 @@ def render(settings: Settings, out_dir: Path | None = None) -> Path:
         sections += ["<h2>Does it help a miner?</h2>", _fig(charts.selling(sell)),
                      f'<p class="note">Daily emission of {sell["daily_alpha"]:.0f} alpha, sold against the pool with '
                      f'price impact; model-guided holds while the {sell["horizon"]}-day forecast is positive '
-                     f'(max {sell["max_hold_days"]} days). The oracle uses perfect foresight (upper bound).</p>']
+                     f'(max {sell["max_hold_days"]} days). Sales execute at the '
+                     f'{sell.get("execution", "pool snapshot of the signal")}. The seven-day sign oracle holds with '
+                     'hindsight while the realised 7-day return is positive; it is not an upper bound.</p>']
 
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

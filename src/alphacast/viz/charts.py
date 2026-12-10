@@ -208,16 +208,23 @@ def feature_importance(imp: pd.DataFrame, horizon: int, top: int = 15, title: st
     return fig
 
 
+SELL_LABELS = {"sell_weekly": "sell weekly", "hold_until_end": "hold until the end",
+               "model_guided": "model-guided (point forecast)", "dist_guided": "model-guided (distribution)",
+               "sign_oracle_7d": "seven-day sign oracle (hindsight)", "oracle_upper_bound": "seven-day sign oracle (hindsight)"}
+
+
 def selling(summary: dict, title: str | None = "") -> go.Figure:
     t = theme()
-    s = pd.Series(summary["vs_sell_daily_pct"]).drop("sell_daily")
+    s = pd.Series(summary["vs_sell_daily_pct"]).drop("sell_daily").rename(index=SELL_LABELS)
     colors = np.where(s >= 0, t.blue, t.red)
     fig = go.Figure(go.Bar(y=s.index, x=s.values, orientation="h", marker=dict(color=colors, line_width=0),
                            text=[f"{v:+.1f}%" for v in s.values], textposition="outside",
                            textfont=dict(color=t.text), hovertemplate="%{y}: %{x:+.2f}%<extra></extra>",
                            cliponaxis=False))
     fig.add_vline(x=0, line=dict(color=t.axis, width=1))
-    fig.update_xaxes(title="TAO received vs selling every day (%)")
+    lo, hi = min(s.min(), 0.0), max(s.max(), 0.0)
+    pad = 0.12 * (hi - lo or 1.0)
+    fig.update_xaxes(title="TAO received vs selling every day (%)", range=[lo - pad, hi + pad])
     default = f"Miner sell-timing backtest ({summary['period'][0]} to {summary['period'][1]})"
     _layout(fig, default if title == "" else title, 320, bargap=0.4)
     fig.update_layout(hovermode="closest")
@@ -259,7 +266,8 @@ PROB_MODELS = ["combo_crps", "combo_recal", "garch_fhs", "chronos3_mini", "chron
 PROB_LABELS = {"combo_crps": "Combined (headline)", "combo_recal": "Combined + recalibrated (rejected)", "garch_fhs": "GJR-GARCH FHS",
                "chronos3_mini": "Chronos-3 mini", "chronos3_mini_cov": "Chronos-3 mini + flows",
                "chronos3_small": "Chronos-3 small", "lgbm_quantile": "LightGBM quantile",
-               "qr_har": "Quantile regression", "rw_historical": "Random walk (baseline)"}
+               "qr_har": "Quantile regression", "rw_historical": "Random walk, historical spread (baseline)",
+               "rw_ewma": "Random walk, EWMA volatility (baseline)"}
 
 
 def _prob_color(model: str) -> str:
@@ -304,9 +312,12 @@ def distribution_fan(daily: pd.DataFrame, pfc: pd.DataFrame, lookback: int = 60,
 
 
 def crps_skill(metrics: pd.DataFrame, freq: str = "1d", title: str | None = "") -> go.Figure:
-    """CRPS skill vs the random-walk baseline by horizon, one line per model."""
+    """CRPS skill by horizon, one line per model, against the stronger of the two random-walk baselines
+    (historical spread or EWMA volatility) at each horizon; older metric files fall back to the RW skill."""
     t = theme()
-    m = metrics[(metrics["freq"] == freq) & (metrics["model"] != "rw_historical")]
+    m = metrics[(metrics["freq"] == freq) & ~metrics["model"].isin(["rw_historical", "rw_ewma"])].copy()
+    if "crps_skill" not in m:
+        m["crps_skill"] = m["crps_skill_vs_rw"]
     unit = "day" if freq == "1d" else "×4h bar"
     fig = go.Figure()
     fig.add_hline(y=0, line=dict(color=t.axis, width=1, dash="dot"))
@@ -314,15 +325,15 @@ def crps_skill(metrics: pd.DataFrame, freq: str = "1d", title: str | None = "") 
         g = m[m["model"] == model].sort_values("horizon")
         bold = model == "combo_crps"
         fig.add_trace(go.Scatter(
-            x=g["horizon"], y=g["crps_skill_vs_rw"] * 100, mode="lines+markers", name=PROB_LABELS.get(model, model),
+            x=g["horizon"], y=g["crps_skill"] * 100, mode="lines+markers", name=PROB_LABELS.get(model, model),
             line=dict(color=_prob_color(model), width=3 if bold else 2),
             marker=dict(size=8, line=dict(color=t.surface, width=2)),
             customdata=np.c_[g["dm_pvalue_crps"], g["coverage80"], g["width80_pct"]],
             hovertemplate="%{fullData.name}<br>skill %{y:+.1f}%<br>DM p %{customdata[0]:.3f}"
                           "<br>80% coverage %{customdata[1]:.0%} · width %{customdata[2]:.1f}%<extra></extra>"))
     fig.update_xaxes(title=f"horizon ({unit}s ahead)", dtick=1)
-    fig.update_yaxes(title="CRPS skill vs random walk (%)", ticksuffix="%")
-    default = f"Distribution accuracy by horizon ({freq}) - above 0 beats the random walk"
+    fig.update_yaxes(title="CRPS skill vs baseline (%)", ticksuffix="%")
+    default = f"Distribution accuracy by horizon ({freq}) - above 0 beats the stronger random-walk baseline"
     _layout(fig, default if title == "" else title, 420)
     fig.update_layout(showlegend=True, hovermode="closest",
                       legend=dict(orientation="v", x=1.02, y=1, font=dict(color=t.text2), bgcolor="rgba(0,0,0,0)"),

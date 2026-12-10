@@ -30,7 +30,13 @@ def test_end_to_end(trained, tmp_path, monkeypatch):
 
     # selling backtest
     res = selling.run(s)
-    assert res["tao_received"]["oracle_upper_bound"] >= res["tao_received"]["sell_weekly"] * 0.9
+    assert res["tao_received"]["sign_oracle_7d"] >= res["tao_received"]["sell_weekly"] * 0.9
+    rob = res["robustness"]
+    assert {s["kind"] for s in rob["scenarios"]} == {"fee_pct", "daily_alpha", "delay_snapshots"}
+    assert rob["start_dates"] and 0 <= rob["sell_daily_best_non_oracle"] <= rob["n_cases"]
+    # a proportional fee scales every rule alike, so the ordering vs selling daily cannot change
+    fees = [s["vs_sell_daily_pct"]["sell_weekly"] for s in rob["scenarios"] if s["kind"] == "fee_pct"]
+    assert max(fees) - min(fees) < 1e-6
     assert selling.swap_alpha_for_tao(10, 100, 10_000) == pytest.approx(100 * 10 / 10_010)
 
     # static report

@@ -2,23 +2,324 @@
   "horizon": 7,
   "daily_alpha": 500.0,
   "max_hold_days": 14,
+  "delay_snapshots": 1,
+  "execution": "first pool snapshot after the forecast exists (about 4h after the daily close)",
   "period": [
     "2025-09-11",
     "2026-12-01"
   ],
   "days": 447,
   "tao_received": {
-    "sell_daily": 1200.890348373667,
-    "sell_weekly": 1196.565279603529,
-    "hold_until_end": 896.347339291223,
-    "model_guided": 1189.0100208726803,
-    "oracle_upper_bound": 1302.5362953503393
+    "sell_daily": 1205.1854185103396,
+    "sell_weekly": 1206.6947947774472,
+    "hold_until_end": 889.4263306750568,
+    "model_guided": 1177.8701967919287,
+    "sign_oracle_7d": 1302.9630099272647,
+    "dist_guided": 1202.9638814375082
+  },
+  "sales": {
+    "sell_daily": 447,
+    "sell_weekly": 64,
+    "hold_until_end": 1,
+    "model_guided": 226,
+    "sign_oracle_7d": 240,
+    "dist_guided": 324
   },
   "vs_sell_daily_pct": {
     "sell_daily": 0.0,
-    "sell_weekly": -0.36015517786409657,
-    "hold_until_end": -25.359768233201162,
-    "model_guided": -0.9892932786974118,
-    "oracle_upper_bound": 8.464215497637117
+    "sell_weekly": 0.1252401700124528,
+    "hold_until_end": -26.20004216658831,
+    "model_guided": -2.266474626964343,
+    "sign_oracle_7d": 8.113074545639831,
+    "dist_guided": -0.18433155917014776
+  },
+  "breakeven_cost_per_sale_tao": {
+    "sell_weekly": -0.003940930201325469,
+    "hold_until_end": 0.7079800175678986,
+    "model_guided": 0.12359828831860108,
+    "sign_oracle_7d": -0.4723555140914258,
+    "dist_guided": 0.018061277014888816
+  },
+  "robustness": {
+    "scenarios": [
+      {
+        "kind": "fee_pct",
+        "value": 0.0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124528,
+          "hold_until_end": -26.20004216658831,
+          "model_guided": -2.266474626964343,
+          "sign_oracle_7d": 8.113074545639831,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "kind": "fee_pct",
+        "value": 0.05,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124972,
+          "hold_until_end": -26.200042166588254,
+          "model_guided": -2.266474626964343,
+          "sign_oracle_7d": 8.113074545639831,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "kind": "fee_pct",
+        "value": 0.3,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124972,
+          "hold_until_end": -26.20004216658827,
+          "model_guided": -2.2664746269643654,
+          "sign_oracle_7d": 8.113074545639854,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "kind": "fee_pct",
+        "value": 1.0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124306,
+          "hold_until_end": -26.20004216658831,
+          "model_guided": -2.2664746269643543,
+          "sign_oracle_7d": 8.113074545639787,
+          "dist_guided": -0.18433155917013666
+        }
+      },
+      {
+        "kind": "daily_alpha",
+        "value": 50.0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.30512825025792445,
+          "hold_until_end": -19.112591817501855,
+          "model_guided": -2.1141281924743183,
+          "sign_oracle_7d": 8.285288713494744,
+          "dist_guided": -0.13341574777724352
+        }
+      },
+      {
+        "kind": "daily_alpha",
+        "value": 500.0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124528,
+          "hold_until_end": -26.20004216658831,
+          "model_guided": -2.266474626964343,
+          "sign_oracle_7d": 8.113074545639831,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "kind": "daily_alpha",
+        "value": 5000.0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -1.6311163658005556,
+          "hold_until_end": -60.60488321524426,
+          "model_guided": -3.7268623999261563,
+          "sign_oracle_7d": 6.459025966351306,
+          "dist_guided": -0.6776002758510757
+        }
+      },
+      {
+        "kind": "delay_snapshots",
+        "value": 0,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -0.36015517786409657,
+          "hold_until_end": -25.359768233201162,
+          "model_guided": -0.9892932786974118,
+          "sign_oracle_7d": 8.464215497637117,
+          "dist_guided": -0.12201532525862868
+        }
+      },
+      {
+        "kind": "delay_snapshots",
+        "value": 1,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124528,
+          "hold_until_end": -26.20004216658831,
+          "model_guided": -2.266474626964343,
+          "sign_oracle_7d": 8.113074545639831,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "kind": "delay_snapshots",
+        "value": 6,
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.24689859209348075,
+          "hold_until_end": -28.084668662206358,
+          "model_guided": -1.9761514567725014,
+          "sign_oracle_7d": 7.766438282006893,
+          "dist_guided": 0.028960800414479237
+        }
+      }
+    ],
+    "start_dates": [
+      {
+        "start": "2025-09-11",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.1252401700124528,
+          "hold_until_end": -26.20004216658831,
+          "model_guided": -2.266474626964343,
+          "sign_oracle_7d": 8.113074545639831,
+          "dist_guided": -0.18433155917014776
+        }
+      },
+      {
+        "start": "2025-10-11",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -1.2313425332817762,
+          "hold_until_end": -28.581335809379816,
+          "model_guided": -2.3357266175043523,
+          "sign_oracle_7d": 7.253963940744801,
+          "dist_guided": -0.18996379843726485
+        }
+      },
+      {
+        "start": "2025-11-10",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 1.6074316411216039,
+          "hold_until_end": -30.24327764830761,
+          "model_guided": -2.413039253515925,
+          "sign_oracle_7d": 7.572140888273027,
+          "dist_guided": -0.3149775168584057
+        }
+      },
+      {
+        "start": "2025-12-10",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 0.06481814680476816,
+          "hold_until_end": -32.47347830290808,
+          "model_guided": -2.5252369018920806,
+          "sign_oracle_7d": 7.880535196295213,
+          "dist_guided": -0.3283345810783822
+        }
+      },
+      {
+        "start": "2026-01-09",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -0.8371489771805685,
+          "hold_until_end": -34.68249743035104,
+          "model_guided": -2.6747827832964477,
+          "sign_oracle_7d": 7.858961768854811,
+          "dist_guided": -0.4210430631233164
+        }
+      },
+      {
+        "start": "2026-02-08",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -1.599851440865352,
+          "hold_until_end": -36.79161632674004,
+          "model_guided": -2.671452945185282,
+          "sign_oracle_7d": 7.932521039044449,
+          "dist_guided": -0.41943200814257287
+        }
+      },
+      {
+        "start": "2026-03-10",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 1.120262582734588,
+          "hold_until_end": -38.133932965561165,
+          "model_guided": -2.912535604094846,
+          "sign_oracle_7d": 7.331750758374644,
+          "dist_guided": -0.4772920104925582
+        }
+      },
+      {
+        "start": "2026-04-09",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -0.04836799652162549,
+          "hold_until_end": -39.62469701963727,
+          "model_guided": -1.9549030838239445,
+          "sign_oracle_7d": 7.876307967932572,
+          "dist_guided": -0.21676400158604503
+        }
+      },
+      {
+        "start": "2026-05-09",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -1.5552899309186685,
+          "hold_until_end": -42.419629752421585,
+          "model_guided": -2.8534969747385674,
+          "sign_oracle_7d": 8.189052702861478,
+          "dist_guided": -0.17195645526385528
+        }
+      },
+      {
+        "start": "2026-06-08",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": 2.567110168041409,
+          "hold_until_end": -46.07955889338545,
+          "model_guided": -2.31967916489203,
+          "sign_oracle_7d": 8.900003692283676,
+          "dist_guided": -0.18506962361966028
+        }
+      },
+      {
+        "start": "2026-07-08",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -0.4726921373229942,
+          "hold_until_end": -50.6517253308447,
+          "model_guided": -3.5455904057976606,
+          "sign_oracle_7d": 7.924632774574891,
+          "dist_guided": -0.20109825910494816
+        }
+      },
+      {
+        "start": "2026-08-07",
+        "vs_sell_daily_pct": {
+          "sell_daily": 0.0,
+          "sell_weekly": -1.3440188134711262,
+          "hold_until_end": -54.02761494519039,
+          "model_guided": -4.256845276001475,
+          "sign_oracle_7d": 7.961645491389602,
+          "dist_guided": -0.23372646489795423
+        }
+      }
+    ],
+    "start_summary": {
+      "sell_weekly": {
+        "beats_daily": 5,
+        "median_vs_daily_pct": -0.26053006692230984
+      },
+      "hold_until_end": {
+        "beats_daily": 0,
+        "median_vs_daily_pct": -37.462774646150606
+      },
+      "model_guided": {
+        "beats_daily": 0,
+        "median_vs_daily_pct": -2.598344923538681
+      },
+      "sign_oracle_7d": {
+        "beats_daily": 12,
+        "median_vs_daily_pct": 7.902583985435053
+      },
+      "dist_guided": {
+        "beats_daily": 0,
+        "median_vs_daily_pct": -0.22524523324199963
+      }
+    },
+    "n_cases": 22,
+    "sell_daily_best_non_oracle": 9
   }
 }

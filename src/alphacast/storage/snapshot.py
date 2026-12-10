@@ -19,7 +19,7 @@ PROCESSED_FILES = ["silver_daily.parquet"]
 ARTIFACT_FILES = [
     "model_metrics.parquet", "forecasts.parquet", "feature_importance.parquet", "oof_predictions.parquet",
     "prob_forecast.parquet", "prob_metrics.parquet", "prob_calibration.parquet", "selling_backtest.json",
-    "run_summary.json", "prob_summary.json",
+    "run_summary.json", "prob_summary.json", "flow_ablation.json",
 ]
 ARTIFACT_DIRS = ["vector_index"]
 MARKER = "prob_forecast.parquet"  # present once the distribution pipeline has run

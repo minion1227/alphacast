@@ -2,7 +2,9 @@ name: forecast
 
 # Daily re-forecast. Pulls the new blocks from the Bittensor chain, rebuilds the features, refits the
 # distribution models (walk-forward backtest + final forecast), commits the refreshed snapshot/ to main
-# and republishes the dashboard on GitHub Pages.
+# and republishes the dashboard on GitHub Pages. It also appends the forecasts, exactly as issued, to
+# ledger/issued.csv and scores the ones whose target snapshot has arrived into ledger/outcomes.csv: the
+# prospective track record, time-stamped by these bot commits.
 #
 # State that is not in git (raw chain data, Chronos forecasts already computed) is carried between runs
 # in the Actions cache, so a run only fetches and scores the new days. If the cache is gone (unused for
@@ -98,19 +100,26 @@ jobs:
           assert age < pd.Timedelta(days=3), f"forecast made from data {age} old: the chain data did not update"
           q = d[[c for c in d.columns if c.startswith("q")]].to_numpy()
           assert (q > 0).all() and (q[:, 1:] >= q[:, :-1]).all(), "quantiles must be positive and non-crossing"
-          rows = [f"| {r.horizon} | {pd.Timestamp(r.target_time):%a %d %b} | {r.median_price:.6f} | {r.q100:.5f} – {r.q900:.5f} | {r.prob_up:.0%} |"
+          r0 = d.iloc[0]
+          assert pd.Timestamp(r0.obs_time) <= pd.Timestamp(r0.issued) < pd.Timestamp(r0.target_obs_time)
+          rows = [f"| {r.horizon} | {pd.Timestamp(r.target_obs_time):%a %d %b %H:%M} | {r.median_price:.6f} | {r.q100:.5f} – {r.q900:.5f} | {r.prob_up:.0%} |"
                   for r in d.itertuples()]
-          table = "\n".join(["| days ahead | target | median (TAO) | 80% range | chance up |", "|---|---|---|---|---|", *rows])
+          table = "\n".join(["| days ahead | target snapshot (UTC) | median (TAO) | 80% range | chance up |", "|---|---|---|---|---|", *rows])
+          head = (f"### Forecast issued {pd.Timestamp(r0.issued):%Y-%m-%d %H:%M} UTC from block {int(r0.obs_block):,}"
+                  f" ({pd.Timestamp(r0.obs_time):%Y-%m-%d %H:%M} UTC)")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-              fh.write(f"### Forecast made from data to {asof:%Y-%m-%d %H:%M} UTC\n\n{table}\n")
+              fh.write(f"{head}\n\n{table}\n")
           print(table)
           EOF
+
+      - name: Track record (record today's forecasts, score the matured ones)
+        run: alphacast ledger
 
       - name: Commit the refreshed snapshot
         id: commit
         run: |
           alphacast snapshot
-          git add snapshot
+          git add snapshot ledger
           if git diff --cached --quiet; then
             echo "Forecast unchanged: nothing to commit."
             echo "changed=false" >> "$GITHUB_OUTPUT"

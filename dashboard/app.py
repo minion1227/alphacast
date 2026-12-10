@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from alphacast.config import get_settings, load_regimes
+from alphacast.evaluation.probabilistic import prob_text
 from alphacast.storage import snapshot
 from alphacast.viz import charts
 from alphacast.viz.charts import PROB_LABELS
@@ -288,7 +289,9 @@ def page_outlook() -> None:
                  pill(chg(r1.median_price, c0)), f"80% range {r1.q100:.5f} – {r1.q900:.5f}"),
             card(f"In 7 days · {pd.Timestamp(r7.target_time):%a %d %b}", tau(r7.median_price),
                  pill(chg(r7.median_price, c0)), f"80% range {r7.q100:.5f} – {r7.q900:.5f}"),
-            card("Chance of a 10%+ move in 7 days", f"{r7.prob_down_10pct:.0%} ↓ · {r7.prob_up_10pct:.0%} ↑",
+            card("Chance of a 10%+ move in 7 days",
+                 f"{prob_text(r7.prob_down_10pct, getattr(r7, 'prob_down_10pct_bound', ''))} ↓ · "
+                 f"{prob_text(r7.prob_up_10pct, getattr(r7, 'prob_up_10pct_bound', ''))} ↑",
                  foot="Probability of ending at least 10% below / above today's price"),
         ])
 
@@ -457,7 +460,10 @@ def page_accuracy() -> None:
 
 # ------------------------------------------------------------------ miner strategy
 NAMES = {"sell_daily": "Sell every day", "sell_weekly": "Sell once a week", "hold_until_end": "Hold until the end",
-         "model_guided": "Sell when the model says", "oracle_upper_bound": "Perfect hindsight (upper bound)"}
+         "model_guided": "Hold while the point forecast is up", "dist_guided": "Hold while the odds favour a rise",
+         "sign_oracle_7d": "Seven-day sign oracle (hindsight)", "oracle_upper_bound": "Seven-day sign oracle (hindsight)"}
+ORACLES = ("sign_oracle_7d", "oracle_upper_bound")
+
 def page_miner() -> None:
     header("Miner strategy",
            "What the backtest says about when to sell mined alpha.")
@@ -466,14 +472,20 @@ def page_miner() -> None:
         st.info("Run `alphacast backtest-selling`.")
     else:
         recv, vs = sb["tao_received"], sb["vs_sell_daily_pct"]
-        real = {k: v for k, v in recv.items() if k != "oracle_upper_bound"}
+        real = {k: v for k, v in recv.items() if k not in ORACLES}
         best = max(real, key=real.get)
+        tied = [k for k in real if real[best] / real[k] - 1 < 0.005]  # within 0.5% of the best: a tie
+        names = [NAMES.get(k, k).lower() for k in tied]
+        answer = (", ".join(names[:-1]) + " and " + names[-1] + " were tied (within 0.5%)"
+                  if len(tied) > 1 else NAMES.get(best, best))
         st.markdown(
             '<div class="ac-callout"><div class="k">The question</div>'
             f'<p>A miner earns {sb["daily_alpha"]:,.0f} alpha a day. Over {sb["days"]} days '
             f'({sb["period"][0]} to {sb["period"][1]}), which selling rule turned it into the most TAO?</p>'
-            f'<p class="muted">Answer: <b>{NAMES.get(best, best)}</b>. Holding lost '
-            f'{abs(vs["hold_until_end"]):.0f}%, and timing sales with the model did not beat simply selling daily.'
+            f'<p class="muted">In this SN61 replay: <b>{answer}</b>. Holding lost '
+            f'{abs(vs["hold_until_end"]):.0f}%, and timing sales with the forecasts did not beat selling daily. '
+            f'Sales execute at the {sb.get("execution", "pool snapshot of the signal")}; the oracle is a '
+            'hindsight rule, not an upper bound.'
             '</p></div>', unsafe_allow_html=True)
         grid([card(NAMES.get(k, k), f"{v:,.0f} τ", pill(vs[k]) if k != "sell_daily" else
                    '<span class="ac-pill flat">baseline</span>', "TAO received")

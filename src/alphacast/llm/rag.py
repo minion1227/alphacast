@@ -25,6 +25,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from alphacast.config import PROJECT_ROOT, Settings, load_regimes
+from alphacast.evaluation.probabilistic import prob_text
 
 log = logging.getLogger(__name__)
 KNOWLEDGE_DIR = PROJECT_ROOT / "knowledge"
@@ -126,6 +127,33 @@ def model_report_doc(settings: Settings) -> list[Document]:
     return [Document(page_content=" ".join(parts), metadata={"source": "model_report", "type": "model"})]
 
 
+def distribution_forecast_doc(settings: Settings) -> list[Document]:
+    """The headline distribution forecast, with its timestamps spelled out."""
+    f = settings.artifacts_dir / "prob_forecast.parquet"
+    if not f.exists():
+        return []
+    fc = pd.read_parquet(f)
+    d1 = fc[fc["freq"] == "1d"].sort_values("horizon")
+    if d1.empty or "obs_time" not in d1:
+        return []
+    r0 = d1.iloc[0]
+    parts = [f"Headline distribution forecast (combined model), issued {pd.Timestamp(r0.issued):%Y-%m-%d %H:%M} UTC "
+             f"from the pool snapshot at block {int(r0.obs_block)} ({pd.Timestamp(r0.obs_time):%Y-%m-%d %H:%M} UTC), "
+             f"price {r0.last_close:.6f} TAO. Each target is the pool snapshot the same time of day h days later."]
+    def b(r, k: str) -> str:
+        return getattr(r, f"{k}_bound", "") or ""
+
+    for r in d1.itertuples():
+        parts.append(f"{r.horizon} day(s) ahead (snapshot at {pd.Timestamp(r.target_obs_time):%Y-%m-%d %H:%M} UTC): "
+                     f"median {r.median_price:.6f}, 80% range {r.q100:.6f}-{r.q900:.6f}, "
+                     f"95% range {r.q025:.6f}-{r.q975:.6f}, P(up) {prob_text(r.prob_up, b(r, 'prob_up'))}, "
+                     f"P(fall > 10%) {prob_text(r.prob_down_10pct, b(r, 'prob_down_10pct'))}, "
+                     f"P(rise > 10%) {prob_text(r.prob_up_10pct, b(r, 'prob_up_10pct'))}.")
+    parts.append("Probabilities shown as <2.5% or >97.5% lie beyond the model's outermost quantiles: the model only "
+                 "says they are below or above that level.")
+    return [Document(page_content=" ".join(parts), metadata={"source": "distribution_forecast", "type": "model"})]
+
+
 def build_corpus(settings: Settings) -> list[Document]:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -141,6 +169,7 @@ def build_corpus(settings: Settings) -> list[Document]:
     if daily_path.exists():
         docs += weekly_notes(pd.read_parquet(daily_path), settings.netuid)
     docs += model_report_doc(settings)
+    docs += distribution_forecast_doc(settings)
     return docs
 
 

@@ -88,11 +88,32 @@ def train_prob(
 
 
 @app.command()
+def ledger() -> None:
+    """Track record: record the latest forecasts as issued, then score the ones whose target matured."""
+    from alphacast.evaluation import ledger as lg
+
+    s = get_settings()
+    new, scored = lg.record(s), lg.score(s)
+    t = lg.summary()
+    console.print(f"ledger: +{new} issued, +{scored} scored · spec {t['spec']}: {t['n_issued']} issued, "
+                  f"{t['n_scored']} scored, {t['runs_missed']} of {t['runs_expected']} daily runs missed")
+
+
+@app.command()
 def backtest_selling() -> None:
-    """Miner sell-timing backtest: sell emissions daily vs model-guided."""
+    """Miner sell-timing backtest: who earns the most TAO, and does the ordering survive fees, delays,
+    issuance size and the start date?"""
     from alphacast.evaluation import selling
 
     selling.run(get_settings())
+
+
+@app.command()
+def ablation_flows() -> None:
+    """Does flow information available at forecast time improve the next return distribution?"""
+    from alphacast.evaluation import ablation
+
+    ablation.run(get_settings())
 
 
 @app.command()

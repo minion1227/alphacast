@@ -11,7 +11,10 @@ be read, targets only for ``train_idx`` rows (already realised).
 
 Learners
 --------
-rw_historical   random walk + trailing empirical spread of h-step returns (baseline)
+rw_historical   random walk + trailing one-year empirical spread of h-step returns,
+                re-estimated at every origin (baseline)
+rw_ewma         random walk + EWMA volatility on the standardised empirical spread,
+                re-estimated at every origin (baseline)
 garch_fhs       GJR-GARCH(1,1)-t filtered historical simulation: today's
                 conditional volatility x the empirical distribution of
                 volatility-standardised h-step returns
@@ -67,27 +70,89 @@ class QuantileLearner:
         raise NotImplementedError
 
 
-# ------------------------------------------------------------------ baseline
+# ------------------------------------------------------------------ baselines
+# Both baselines are re-estimated at every forecast origin t from the price series up to t only:
+# the h-step returns they learn from, log(close[i+h] / close[i]) with i + h <= t, are all realised
+# by t. They never read the target columns, so the information cutoff is exactly the origin.
+# Windows are stated in calendar days and converted to bars with ``bars_per_day``.
+def _realised_h_returns(lc: np.ndarray, horizon: int) -> np.ndarray:
+    """r[i] = lc[i+h] - lc[i], NaN where i + h runs past the series."""
+    r = np.full(len(lc), np.nan)
+    r[: len(lc) - horizon] = lc[horizon:] - lc[:-horizon]
+    return r
+
+
 class HistoricalRW(QuantileLearner):
-    """Random walk (median 0) with the trailing empirical spread of h-step returns."""
+    """Random walk (median 0) with the trailing one-year empirical spread of h-step returns,
+    recomputed at every origin from returns realised by that origin."""
 
     name = "rw_historical"
 
-    def __init__(self, window: int = 365):
-        self.window = window
+    def __init__(self, window_days: int = 365, bars_per_day: int = 1, min_obs: int = 30):
+        self.window_days, self.bars_per_day, self.min_obs = window_days, bars_per_day, min_obs
 
     def fit_predict(self, frame, train_idx, test_idx, features, horizon):
-        y = _train_targets(frame, train_idx, horizon).tail(self.window).to_numpy()
-        q = np.quantile(y, LEVELS)
-        q = q - np.quantile(y, 0.5)
-        return np.tile(q, (len(test_idx), 1))
+        lc = np.log(frame["close"].to_numpy(dtype=float))
+        r = _realised_h_returns(lc, horizon)
+        w = self.window_days * self.bars_per_day
+        out = np.empty((len(test_idx), len(LEVELS)))
+        for j, t in enumerate(np.asarray(test_idx, dtype=int)):
+            past = r[max(0, t - horizon - w + 1) : t - horizon + 1]  # i <= t - h: realised by t
+            past = past[~np.isnan(past)]
+            if len(past) < self.min_obs:
+                past = r[: max(t - horizon + 1, 0)]
+                past = past[~np.isnan(past)]
+            q = np.quantile(past, LEVELS)
+            out[j] = q - np.quantile(past, 0.5)
+        return out
+
+
+class EwmaRW(QuantileLearner):
+    """Random walk with exponentially weighted volatility (RiskMetrics style), mapped onto the
+    trailing empirical distribution of volatility-standardised h-step returns.
+
+    sigma_t^2 is an EWMA of squared one-step log returns up to t, with a half-life stated in
+    days (11.2 days = the classic daily lambda 0.94). The h-step forecast is
+    sigma_t * sqrt(h) * quantiles of z_i = r_i(h) / (sigma_i * sqrt(h)) over the past year,
+    centred on a zero median.
+    """
+
+    name = "rw_ewma"
+
+    def __init__(self, halflife_days: float = 11.2, window_days: int = 365, bars_per_day: int = 1,
+                 min_obs: int = 30):
+        self.halflife_days, self.window_days = halflife_days, window_days
+        self.bars_per_day, self.min_obs = bars_per_day, min_obs
+
+    def fit_predict(self, frame, train_idx, test_idx, features, horizon):
+        lc = np.log(frame["close"].to_numpy(dtype=float))
+        r1 = np.diff(lc, prepend=np.nan)
+        # adjust=False: sigma at t uses returns up to t only (a causal recursion)
+        sig = np.sqrt(pd.Series(r1**2).ewm(halflife=self.halflife_days * self.bars_per_day, adjust=False,
+                                           ignore_na=True).mean().to_numpy())
+        rh = _realised_h_returns(lc, horizon)
+        z = rh / (sig * np.sqrt(horizon))
+        w = self.window_days * self.bars_per_day
+        out = np.empty((len(test_idx), len(LEVELS)))
+        for j, t in enumerate(np.asarray(test_idx, dtype=int)):
+            past = z[max(0, t - horizon - w + 1) : t - horizon + 1]
+            past = past[np.isfinite(past)]
+            if len(past) < self.min_obs:
+                past = z[: max(t - horizon + 1, 0)]
+                past = past[np.isfinite(past)]
+            qz = np.quantile(past, LEVELS) - np.quantile(past, 0.5)
+            out[j] = sig[t] * np.sqrt(horizon) * qz
+        return out
 
 
 # ------------------------------------------------------------------ GARCH-FHS
-def _gjr_filter(r: np.ndarray, omega: float, alpha: float, gamma: float, beta: float) -> np.ndarray:
-    """One-step-ahead conditional variance v[t] = Var(r[t+1] | info up to t)."""
+def _gjr_filter(r: np.ndarray, omega: float, alpha: float, gamma: float, beta: float, s2: float) -> np.ndarray:
+    """One-step-ahead conditional variance v[t] = Var(r[t+1] | info up to t), started from ``s2``.
+
+    ``s2`` must come from data known before the forecasts (here: the estimation window). Starting
+    from the variance of the whole filtered series would let later returns into earlier forecasts.
+    """
     v = np.empty(len(r))
-    s2 = np.nanvar(r)
     for t, x in enumerate(r):
         s2 = omega + (alpha + gamma * (x < 0)) * x * x + beta * s2
         v[t] = s2
@@ -118,15 +183,15 @@ class GarchFHS(QuantileLearner):
                 warnings.simplefilter("ignore")
                 res = arch_model(x, mean="Zero", vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off")
             p = res.params
-            self._cache[fit_end] = (p["omega"], p["alpha[1]"], p["gamma[1]"], p["beta[1]"])
+            self._cache[fit_end] = (p["omega"], p["alpha[1]"], p["gamma[1]"], p["beta[1]"], float(np.var(x)))
         return self._cache[fit_end]
 
     def fit_predict(self, frame, train_idx, test_idx, features, horizon):
         r = np.log(frame["close"]).diff().to_numpy() * 100
-        omega, alpha, gamma, beta = self._fit(r, int(test_idx[0]))
+        omega, alpha, gamma, beta, s2 = self._fit(r, int(test_idx[0]))
         last = int(test_idx.max())
         v1 = np.full(len(r), np.nan)
-        v1[1 : last + 1] = _gjr_filter(np.nan_to_num(r[1 : last + 1]), omega, alpha, gamma, beta)
+        v1[1 : last + 1] = _gjr_filter(np.nan_to_num(r[1 : last + 1]), omega, alpha, gamma, beta, s2)
         p = min(alpha + gamma / 2 + beta, 0.999)
         vbar = omega / (1 - p)
         vh = horizon * vbar + (v1 - vbar) * (1 - p**horizon) / (1 - p)
@@ -149,18 +214,25 @@ HAR_FEATURES = [
 ]
 
 
+# pool-flow information (net TAO flow and turnover), dropped together in the flow ablation
+FLOW_FEATURES = ("flow_7d", "flow_ema_30", "turnover", "flow_6", "flow_42")
+
+
 class LinearQuantile(QuantileLearner):
     """L1-regularised linear quantile regression on a compact HAR + flow feature set."""
 
     name = "qr_har"
 
-    def __init__(self, alpha: float = 5e-4, max_train: int = 2000):
-        self.alpha, self.max_train = alpha, max_train
+    def __init__(self, alpha: float = 5e-4, max_train: int = 2000, exclude: tuple[str, ...] = (),
+                 name: str | None = None):
+        self.alpha, self.max_train, self.exclude = alpha, max_train, tuple(exclude)
+        if name:
+            self.name = name
 
     def fit_predict(self, frame, train_idx, test_idx, features, horizon):
         if "abs_ret_1" not in frame.columns and "ret_1" in frame.columns:
             frame = frame.assign(abs_ret_1=frame["ret_1"].abs())
-        cols = [c for c in HAR_FEATURES if c in frame.columns]
+        cols = [c for c in HAR_FEATURES if c in frame.columns and c not in self.exclude]
         y = _train_targets(frame, train_idx, horizon).tail(self.max_train)
         prep = make_pipeline(SimpleImputer(strategy="median"), TrainRangeClipper(), StandardScaler())
         X = prep.fit_transform(frame.loc[y.index, cols])
@@ -305,8 +377,10 @@ INTRADAY_COVARIATES = ("flow_1", "turnover", "tao_ret_1")
 
 def default_quantile_learners(seed: int, chronos_models: list[str] | None, max_h: int,
                               covariates: tuple[str, ...], context_length: int = 1024,
-                              cache_dir: Path | None = None, tag: str = "") -> list[QuantileLearner]:
-    learners: list[QuantileLearner] = [HistoricalRW(), GarchFHS(), LinearQuantile(), LGBMQuantile(seed)]
+                              cache_dir: Path | None = None, tag: str = "",
+                              bars_per_day: int = 1) -> list[QuantileLearner]:
+    learners: list[QuantileLearner] = [HistoricalRW(bars_per_day=bars_per_day), EwmaRW(bars_per_day=bars_per_day),
+                                       GarchFHS(), LinearQuantile(), LGBMQuantile(seed)]
     kw = {"cache_dir": cache_dir, "tag": tag}
     for i, mid in enumerate(chronos_models or []):
         learners.append(ChronosQuantile(mid, max_h, context_length, **kw))

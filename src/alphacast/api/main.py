@@ -92,7 +92,13 @@ def forecast(horizon: int | None = Query(None, description="days ahead (1, 3 or 
 
 @app.get("/forecast/distribution")
 def forecast_distribution(freq: str = Query("1d", description="1d (days 1-7) or 4h (4h/12h/24h bars)")) -> list[dict]:
-    """Headline distribution forecast: price quantiles q025..q975, median, P(up), P(+/-10%)."""
+    """Headline distribution forecast: price quantiles q025..q975, median, P(up), P(+/-10%).
+
+    Times: ``asof``/``target_time`` are bar labels; ``obs_time``/``obs_block`` is the pool snapshot the
+    forecast is built on, ``target_obs_time``/``target_obs_block`` the one it forecasts, ``issued`` when
+    it was published. A probability beyond the outermost quantiles is a bound: ``prob_*_bound`` is "<"
+    or ">" and the value is the grid edge (e.g. P(fall > 10%) < 0.025), "" otherwise.
+    """
     key = f"forecast_dist:{freq}"
     if (hit := cache.get(key)) is not None:
         return hit
@@ -104,8 +110,18 @@ def forecast_distribution(freq: str = Query("1d", description="1d (days 1-7) or 
     for r in out:
         r["weights"] = json.loads(r["weights"])
         r["model_medians"] = json.loads(r["model_medians"])
+        if "baseline_quantiles" in r:
+            r["baseline_quantiles"] = json.loads(r["baseline_quantiles"])
     cache.set(key, out)
     return out
+
+
+@app.get("/track-record")
+def track_record() -> dict:
+    """Prospective track record: forecasts as issued, scored once their target snapshot exists."""
+    from alphacast.evaluation import ledger
+
+    return ledger.summary()
 
 
 @app.get("/metrics/probabilistic")
