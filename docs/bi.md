@@ -13,7 +13,8 @@ After `alphacast pipeline`, connect Tableau (PostgreSQL connector) or Power BI
 |---|---|---|
 | `v_daily_kpis` | day | price (TAO and USD), 7/30-day MAs, 7-day net flow & volume, ATH-to-date, rank, gate value |
 | `v_monthly_summary` | month | monthly OHLC, volume, flows, TAO emitted |
-| `v_model_leaderboard` | horizon x model | RMSE / MAE / directional accuracy / DM p-value, rank per horizon |
+| `v_model_leaderboard` | horizon x regressor | RMSE / MAE / OOS R² / directional accuracy / DM p-value, RMSE rank per horizon (regressors only) |
+| `v_classifier_leaderboard` | horizon x classifier | Brier (vs climatology) / ROC-AUC / directional accuracy, Brier rank per horizon |
 | `v_latest_forecast` | horizon | point forecast with 80% / 95% bounds and P(up) |
 | `gold_features` | day | every model feature and target, for ad-hoc exploration |
 | `gold_regime_metrics` | horizon x regime x model | does skill survive protocol changes? |

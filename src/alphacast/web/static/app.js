@@ -101,6 +101,16 @@
   // the daily forecast whose target snapshot is the next one still ahead of time t
   const nextRow = (f, t) => f.find((r) => obsT(r) > t);
   const stamp = (t) => `${dShort(t)}, ${hhmm(t)} UTC`;
+  // a forecast's target status: due / passed / scored, re-evaluated every second (see the ticker)
+  const outcomeOf = (r, freq) => ((D.track && D.track.rows) || []).find((x) => x.freq === freq && x.horizon === r.h
+    && r.obs_block && x.obs_block === r.obs_block && x.in80 !== null && x.in80 !== undefined) || null;
+  const statusEl = (r, freq) => {
+    const t = obsT(r), o = outcomeOf(r, freq), st = window.ACTime.targetStatus(t, Date.now(), o);
+    return `<span class="st ${st.kind}"${o ? "" : ` data-due="${t}"`}>${st.text}</span>`;
+  };
+  // which price a percentage is measured from, written beside it
+  const vs = (txt, title = "") => `<span class="vs"${title ? ` title="${title}"` : ""}>${txt}</span>`;
+  const VS_ORIGIN = "Measured from the price the forecast starts from: the pool snapshot it was built on. It does not move with the live price.";
   const issuedT = () => { const i = D.meta.issued || D.meta.made; return i ? T(i) : null; };
   const dataTo = () => { const r = (D.forecast["1d"] || [])[0];
     return r && r.obs ? `${stamp(T(r.obs))} · block #${num(r.obs_block)}` : `end of ${dLong(T(D.meta.asof))}`; };
@@ -228,7 +238,7 @@
     const where = r ? (s.price < q(r, 0.1) ? "below" : s.price > q(r, 0.9) ? "above" : "inside")
       + ` the 80% range for ${stamp(obsT(r))}` : "";
     return `<div class="stat" data-live="hero"><div class="l"><span class="live ${lstatus() === "live" ? "pulsing" : "off"}">Price now</span>
-      <small>Block #${num(s.block)} · ${agoEl(ltime(s))}${where ? `<br>${sgn(chg(s.price, c0))} since the forecast, ${where}` : ""}</small></div>
+      <small>Block #${num(s.block)} · ${agoEl(ltime(s))}${where ? `<br>${sgn(chg(s.price, c0))} vs the forecast-origin price, ${where}` : ""}</small></div>
       <div class="r">${tickEl("hero-price", s.price, "tau")}</div></div>`;
   }
   function priceKpi(kind) {
@@ -253,17 +263,17 @@
     const c0 = rows[0].last;
     const body = rows.map((r) => {
       const t = obsT(r);
-      const w = freq === "1d" ? whenD(r.h) : `In ${4 * r.h} hours`;
+      const w = freq === "1d" ? `${r.h}-day forecast` : `${4 * r.h}-hour forecast`;
       const sub = freq === "1d" ? `${dShort(t)}<span class="hm">, ${hhmm(t)} UTC</span>` : stamp(t);
       const bar = `<div class="rb"><div class="r95" style="left:${x(q(r, 0.025))}%;width:${x(q(r, 0.975)) - x(q(r, 0.025))}%"></div>
         <div class="r80" style="left:${x(q(r, 0.1))}%;width:${x(q(r, 0.9)) - x(q(r, 0.1))}%"></div>
         <div class="now" style="left:${x(c0)}%"></div><div class="med" style="left:${x(r.median)}%"></div></div>`;
-      return `<tr><td><span class="strong">${w}</span><span class="sub">${sub}</span></td>
+      return `<tr><td><span class="strong">${w}</span><span class="sub">${sub}</span><span class="sub stl">${statusEl(r, freq)}</span></td>
         <td class="strong tnum rng">${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}</td><td class="tnum">${tau(r.median, 5)}</td>
         <td class="opt">${pill(chg(r.median, c0))}</td><td class="opt" style="width:34%">${bar}</td><td class="r strong opt">${pb(r.p_up, r.p_up_b)}</td></tr>`;
     }).join("");
-    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th title="Each target is the pool snapshot at the time shown (UTC)">Horizon</th>
-      <th title="TAO per alpha. The price should land in this range 8 times out of 10">80% range</th><th>Median</th><th class="opt">Change</th>
+    return `<div class="tbl-wrap days"><table class="tbl"><thead><tr><th title="Each forecast is settled by the pool snapshot at the time shown (UTC)">Forecast · target</th>
+      <th title="TAO per alpha. The price should land in this range 8 times out of 10">80% range</th><th>Median</th><th class="opt" title="${VS_ORIGIN}">Change vs origin</th>
       <th class="opt">On a shared scale</th><th class="r opt" title="Probability the price ends above today's">Chance up</th></tr></thead><tbody>${body}</tbody></table></div>
       <div class="legend" style="margin-top:14px"><span><i class="bx" style="background:rgba(var(--c-blue-rgb),.62)"></i>80% range</span>
       <span><i class="bx" style="background:rgba(var(--c-blue-rgb),.18)"></i>95% range</span>
@@ -363,7 +373,7 @@
       : solid4h.length
         ? [`${Math.max(...solid4h)} hours`, "On the 4-hour grid, where the 95% interval stays above 0. No daily horizon clears 0 yet."]
         : ["none yet", "No horizon's 95% interval for the skill stays above 0."];
-    const rN = nextRow(f, Date.now()) || r7;  // the first forecast day still ahead (tomorrow, when the forecast is fresh)
+    const rNext = nextRow(f, Date.now()), rN = rNext || r7;  // the first target still ahead; else the last one
     const m7 = metric("1d", r7.h, D.meta.headline);
     const evidence = m7 && m7.cov80 !== null
       ? `In backtesting, <b>${pct(m7.cov80, 1)}</b> of ${num(m7.n)} ${r7.h}-day closes landed inside the model's 80% range. <a href="#/accuracy">View accuracy →</a>`
@@ -372,7 +382,7 @@
     const hero = `<section class="hero"><div class="hero-grid"><div>
         <div class="eyebrow">${r7.h}-day outlook · SN${D.meta.netuid}</div>
         <div class="big range">${q(r7, 0.1).toFixed(5)}<span class="to">–</span>${q(r7, 0.9).toFixed(5)}<span class="unit">TAO per alpha</span></div>
-        <div class="meta rmeta">80% forecast range for <b style="color:var(--text)">${dShort(obsT(r7))}</b> · Median ${tau(r7.median, 5)} ${pill(chg(r7.median, c0))}</div>
+        <div class="meta rmeta">80% forecast range for <b style="color:var(--text)">${dShort(obsT(r7))}</b> · Median ${tau(r7.median, 5)} ${pill(chg(r7.median, c0))} ${vs("vs forecast-origin price", VS_ORIGIN)}</div>
         ${evidence ? `<p class="lead evidence">${evidence}</p>` : ""}
         <div class="ruler" aria-hidden="true"><div class="track">
           <div class="b95" style="left:0;width:100%"></div>
@@ -386,7 +396,7 @@
           ${leaning(r7.p_up)} (${pb(r7.p_up, r7.p_up_b)} chance of ending higher), so read the range, not the median.</p>
       </div><div class="hero-side">
         ${heroStat()}
-        <div class="stat"><div class="l">Next forecast close<small>${stamp(obsT(rN))} · 80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}</div></div>
+        <div class="stat"><div class="l">${rNext ? "Next forecast target" : "Last forecast target"}<small>${stamp(obsT(rN))} · ${statusEl(rN, "1d")}<br>80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}<small class="vs-b">vs origin</small></div></div>
         <div class="stat"><div class="l">Chance of ending higher<small>after 7 days</small></div><div class="r">${pb(r7.p_up, r7.p_up_b)}<div class="meter"><i style="width:${r7.p_up * 100}%"></i></div></div></div>
         <div class="stat"><div class="l">A 10%+ move in 7 days<small>chance of ending ≥10% below · above today</small></div><div class="r">${pb(r7.p_dn10, r7.p_dn10_b)} ↓ · ${pb(r7.p_up10, r7.p_up10_b)} ↑</div></div>
       </div></div></section>`;
@@ -479,12 +489,12 @@
     const f = D.forecast["4h"];
     if (!f || !f.length) return head("Next 24 hours", "No intraday forecast yet. Run <code>alphacast train-prob --intraday</code>.");
     const c0 = f[0].last, t0 = T(f[0].asof), last = f[f.length - 1];
-    const cards = f.map((r) => kpi(`In ${4 * r.h} hours · ${hhmm(obsT(r))} UTC`, tau(r.median),
-      `${pill(chg(r.median, c0))} 80% range ${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)} · ${pb(r.p_up, r.p_up_b)} chance up`, "clock")).join("");
+    const cards = f.map((r) => kpi(`${4 * r.h}-hour forecast`, tau(r.median),
+      `Target <b>${stamp(obsT(r))}</b> · ${statusEl(r, "4h")}<br>${pill(chg(r.median, c0))} ${vs("vs origin", VS_ORIGIN)} · 80% range ${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)} · ${pb(r.p_up, r.p_up_b)} chance up`, "clock")).join("");
     return `<div class="view">${head("Next <em>24 hours</em>", "A short-range outlook built on 4-hour on-chain bars.",
       [`Built on the pool snapshot <b>${stamp(t0)}${f[0].obs_block ? ` · block #${num(f[0].obs_block)}` : ""}</b>${updated()}`])}
-      ${callout("Next 24 hours", `By <b>${stamp(obsT(last))}</b> the price should most likely sit between
-        <b>${tau(q(last, 0.1), 5)}</b> and <b>${tau(q(last, 0.9), 5)}</b> (80% range, ${sgn(chg(q(last, 0.1), c0))} to ${sgn(chg(q(last, 0.9), c0))}).`,
+      ${callout("Next 24 hours", `By <b>${stamp(obsT(last))}</b> (${statusEl(last, "4h")}) the price should most likely sit between
+        <b>${tau(q(last, 0.1), 5)}</b> and <b>${tau(q(last, 0.9), 5)}</b> (80% range, ${sgn(chg(q(last, 0.1), c0))} to ${sgn(chg(q(last, 0.9), c0))} vs the forecast-origin price).`,
         "Built on 4-hour bars. Best used as a guide to how much the price may swing, not to which way it will go.", "clock")}
       <div class="grid g4" style="margin-top:18px">${priceKpi("kpi-intra")}${cards}</div>
       ${sec("Range by horizon")}
@@ -857,11 +867,14 @@
       : st === "loading" ? '<span class="live wait">Connecting</span>' : `<span class="live off">Snapshot</span>`;
     $("#pulse").innerHTML = `<div class="k"><span>SN${D.meta.netuid} alpha · TAO</span>${badge}</div>
       <div class="v">${s ? tickEl("side-price", p, "tau") : tau(p)}${c !== null ? pill(c) : ""}</div>
-      <div class="when">${s ? `Block #${num(s.block)} · ${agoEl(ltime(s))}` : f.length ? `Snapshot of ${stamp(originT(f[0]))}` : ""}</div>
+      <div class="when">${s ? `${c !== null ? "24h change · " : ""}Block #${num(s.block)} · ${agoEl(ltime(s))}` : f.length ? `Snapshot of ${stamp(originT(f[0]))}` : ""}</div>
       <div class="spark" id="spark"></div>
       ${s && s.usd ? row("In US dollars", `$${(p * s.usd).toFixed(p * s.usd < 10 ? 3 : 2)}`, `At ${s.usd.toLocaleString("en-US")} USD per TAO (CoinGecko)`) : ""}
       ${s ? row("Pool depth", `${num(s.taoIn)} τ`, "TAO held in the subnet's liquidity pool") : ""}
-      ${r7 ? row("In 7 days", `${tau(r7.median)} ${pill(chg(r7.median, p))}`, "Median forecast for the last day of the outlook, vs the price shown above")
+      ${r7 ? row("7-day median", tau(r7.median), "Median forecast for the last day of the outlook")
+        + row(s ? "vs live price" : "vs forecast-origin price", pill(chg(r7.median, p)), s
+          ? "The 7-day median measured from the live price above; it moves with every block. The outlook page measures it from the forecast-origin price, which stays fixed."
+          : VS_ORIGIN)
         + row("80% range", `${q(r7, 0.1).toFixed(5)} – ${q(r7, 0.9).toFixed(5)}`) : ""}`;
     AC.spark($("#spark"), s ? [...d.close.slice(n - 44), p] : d.close.slice(n - 45), s ? { pulse: st === "live", dot: upColor() } : {});
   }
@@ -907,6 +920,10 @@
   setInterval(() => {
     document.querySelectorAll("[data-ago]").forEach((e) => { e.textContent = ago(+e.dataset.ago); });
     document.querySelectorAll("[data-until]").forEach((e) => { e.textContent = until(+e.dataset.until); });
+    document.querySelectorAll("[data-due]").forEach((e) => {
+      const st = window.ACTime.targetStatus(+e.dataset.due, Date.now(), null);
+      if (e.textContent !== st.text) { e.textContent = st.text; e.className = `st ${st.kind}`; }
+    });
   }, 1000);
 
   function route() {

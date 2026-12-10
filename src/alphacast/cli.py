@@ -88,6 +88,35 @@ def train_prob(
 
 
 @app.command()
+def check_forecast() -> None:
+    """Release gate: every promised row once, sane quantiles and probabilities, observation <= issue <
+    target for every row. Writes the job summary on GitHub Actions; exits 1 on any problem."""
+    import os
+
+    import pandas as pd
+
+    from alphacast.evaluation import release
+
+    s = get_settings()
+    fc = pd.read_parquet(s.artifacts_dir / "prob_forecast.parquet")
+    notes: list[str] = []
+    problems = release.check(fc, s, notes=notes)
+    md = release.summary_markdown(fc)
+    console.print(md)
+    for n in notes:
+        console.print(f"[yellow]note:[/yellow] {n}")
+    if out := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(md + "\n" + "".join(f"\n- **note:** {n}" for n in notes)
+                     + "".join(f"\n- **problem:** {p}" for p in problems) + "\n")
+    if problems:
+        for p in problems:
+            console.print(f"[red]problem:[/red] {p}")
+        raise typer.Exit(1)
+    console.print(f"forecast ok: {len(fc)} rows")
+
+
+@app.command()
 def ledger() -> None:
     """Track record: record the latest forecasts as issued, then score the ones whose target matured."""
     from alphacast.evaluation import ledger as lg

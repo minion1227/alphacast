@@ -16,7 +16,7 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -53,11 +53,24 @@ class _Cache:
 cache = _Cache(get_settings().redis_url)
 
 
-def _artifact(name: str) -> pd.DataFrame:
-    path = get_settings().artifacts_dir / name
+def _read(path, hint: str) -> pd.DataFrame:
+    """A data file the route needs: 503 with what to run when it is missing or unreadable, never a 500."""
     if not path.exists():
-        raise HTTPException(503, f"{name} not found - run the pipeline (`alphacast pipeline`) first")
-    return pd.read_parquet(path)
+        raise HTTPException(503, f"{path.name} not found - run {hint} first")
+    try:
+        return pd.read_parquet(path)
+    except Exception as exc:  # a half-written or corrupt file
+        raise HTTPException(503, f"{path.name} could not be read ({type(exc).__name__}) - rerun {hint}") from exc
+
+
+def _artifact(name: str) -> pd.DataFrame:
+    return _read(get_settings().artifacts_dir / name, "the pipeline (`alphacast pipeline`)")
+
+
+# what the service needs to answer its core routes, and the command that produces each file
+REQUIRED = {"history": ("processed", "silver_daily.parquet", "`alphacast build`"),
+            "distribution_forecast": ("artifacts", "prob_forecast.parquet", "`alphacast train-prob`"),
+            "point_forecast": ("artifacts", "forecasts.parquet", "`alphacast train`")}
 
 
 def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -66,10 +79,39 @@ def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 @app.get("/health")
 def health() -> dict:
+    """Liveness only: the process is up. Whether it can serve forecasts is `/ready`."""
     s = get_settings()
     summary = s.artifacts_dir / "run_summary.json"
     asof = json.loads(summary.read_text())["asof_date"] if summary.exists() else None
     return {"status": "ok", "version": __version__, "netuid": s.netuid, "model_asof": asof}
+
+
+@app.get("/ready")
+def ready() -> JSONResponse:
+    """Readiness: every file the core routes need opens, and the headline forecast is timestamped.
+    503 (with the missing pieces and the command for each) when the service cannot serve them."""
+    s = get_settings()
+    dirs = {"processed": s.processed_dir, "artifacts": s.artifacts_dir}
+    checks, problems = {}, []
+    for key, (where, name, cmd) in REQUIRED.items():
+        path = dirs[where] / name
+        try:
+            n = len(pd.read_parquet(path))
+            checks[key] = {"file": name, "rows": n, "ok": n > 0}
+            if not n:
+                problems.append(f"{name} is empty - rerun {cmd}")
+        except FileNotFoundError:
+            checks[key] = {"file": name, "ok": False}
+            problems.append(f"{name} not found - run {cmd}")
+        except Exception as exc:
+            checks[key] = {"file": name, "ok": False}
+            problems.append(f"{name} could not be read ({type(exc).__name__}) - rerun {cmd}")
+    body = {"status": "ready" if not problems else "not ready", "netuid": s.netuid, "checks": checks, "problems": problems}
+    summary = s.artifacts_dir / "prob_summary.json"
+    if summary.exists():
+        ps = json.loads(summary.read_text())
+        body |= {"obs_time": ps.get("obs_time"), "obs_block": ps.get("obs_block"), "issued": ps.get("issued"), "spec": ps.get("spec")}
+    return JSONResponse(body, status_code=200 if not problems else 503)
 
 
 @app.get("/forecast")
@@ -137,7 +179,7 @@ def metrics_probabilistic(freq: str | None = None, horizon: int | None = None) -
 
 @app.get("/history")
 def history(days: int = Query(90, ge=1, le=2000)) -> list[dict]:
-    d = pd.read_parquet(get_settings().processed_dir / "silver_daily.parquet").tail(days)
+    d = _read(get_settings().processed_dir / "silver_daily.parquet", "`alphacast build`").tail(days)
     cols = ["date", "open", "high", "low", "close", "tao_in", "volume_tao", "net_tao_flow", "tao_emission_day", "tao_usd"]
     return _records(d[[c for c in cols if c in d]])
 

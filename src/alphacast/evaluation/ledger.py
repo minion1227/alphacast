@@ -49,16 +49,23 @@ def _read(path: Path) -> pd.DataFrame:
 
 
 def record(settings: Settings, ledger_dir: Path = LEDGER_DIR) -> int:
-    """Append the forecasts of the latest pipeline run. Returns how many rows were new."""
+    """Append the forecasts of the latest pipeline run. Returns how many rows were new.
+
+    A forecast is only recorded if it was issued before its target: a row whose target passed while the
+    job ran (a 4-hour target, on a late start) is published but left out of the track record, so the
+    record never holds a forecast that could have seen its outcome. A forecast issued before its own
+    observation is a bug and stops the run."""
     import json
 
     fc = pd.read_parquet(settings.artifacts_dir / "prob_forecast.parquet")
     rows = []
     for r in fc.itertuples():
         issued, obs, tgt = pd.Timestamp(r.issued), pd.Timestamp(r.obs_time), pd.Timestamp(r.target_obs_time)
-        if not obs <= issued < tgt:
-            raise ValueError(f"forecast {r.freq} h={r.horizon}: issued {issued} not between observation {obs} "
-                             f"and target {tgt}")
+        if issued < obs:
+            raise ValueError(f"forecast {r.freq} h={r.horizon}: issued {issued} before its observation {obs}")
+        if issued >= tgt:
+            log.warning("ledger: %s h=%d not recorded: issued %s, after its target %s", r.freq, r.horizon, issued, tgt)
+            continue
         base = json.loads(r.baseline_quantiles)
         row = {"id": f"{r.spec}|{r.freq}|{int(r.obs_block)}|h{int(r.horizon)}", "spec": r.spec,
                "issued": _iso(issued), "freq": r.freq, "horizon": int(r.horizon),
@@ -69,6 +76,9 @@ def record(settings: Settings, ledger_dir: Path = LEDGER_DIR) -> int:
         for b in BASELINES:
             row.update(dict(zip(_bcols(b), base[b], strict=True)))
         rows.append(row)
+    if not rows:
+        log.warning("ledger: nothing recorded - every target had passed before the forecast was issued")
+        return 0
     new = pd.DataFrame(rows)
     path = ledger_dir / ISSUED
     old = _read(path)

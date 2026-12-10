@@ -87,30 +87,9 @@ jobs:
           key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Check the new forecast
-        run: |
-          python - <<'EOF'
-          import os
-          import pandas as pd
-          f = pd.read_parquet("artifacts/prob_forecast.parquet")
-          d = f[f["freq"] == "1d"].sort_values("horizon")
-          asof = pd.Timestamp(d["asof"].iloc[0])
-          asof = asof.tz_localize("UTC") if asof.tzinfo is None else asof
-          age = pd.Timestamp.now(tz="UTC") - asof
-          assert len(d) == 7, f"expected 7 daily horizons, got {len(d)}"
-          assert age < pd.Timedelta(days=3), f"forecast made from data {age} old: the chain data did not update"
-          q = d[[c for c in d.columns if c.startswith("q")]].to_numpy()
-          assert (q > 0).all() and (q[:, 1:] >= q[:, :-1]).all(), "quantiles must be positive and non-crossing"
-          r0 = d.iloc[0]
-          assert pd.Timestamp(r0.obs_time) <= pd.Timestamp(r0.issued) < pd.Timestamp(r0.target_obs_time)
-          rows = [f"| {r.horizon} | {pd.Timestamp(r.target_obs_time):%a %d %b %H:%M} | {r.median_price:.6f} | {r.q100:.5f} – {r.q900:.5f} | {r.prob_up:.0%} |"
-                  for r in d.itertuples()]
-          table = "\n".join(["| days ahead | target snapshot (UTC) | median (TAO) | 80% range | chance up |", "|---|---|---|---|---|", *rows])
-          head = (f"### Forecast issued {pd.Timestamp(r0.issued):%Y-%m-%d %H:%M} UTC from block {int(r0.obs_block):,}"
-                  f" ({pd.Timestamp(r0.obs_time):%Y-%m-%d %H:%M} UTC)")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-              fh.write(f"{head}\n\n{table}\n")
-          print(table)
-          EOF
+        # every promised row (7 daily, 3 four-hourly) exactly once; finite, positive, non-crossing quantiles;
+        # probabilities in [0, 1]; observation <= issue < target for every row; data not stale
+        run: alphacast check-forecast
 
       - name: Track record (record today's forecasts, score the matured ones)
         run: alphacast ledger

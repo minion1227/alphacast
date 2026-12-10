@@ -212,7 +212,7 @@ lexical embeddings that the OpenAI embedding mode is meant to address.
 | Component | Status |
 |---|---|
 | Chain ingestion, features, all 10 point learners (incl. PyTorch and TensorFlow), stacking, all 7 distribution models (incl. Chronos-3 on CPU), backtests, SQLite warehouse and views, BI exports, report, FastAPI, Streamlit, RAG (offline), notebooks | **run end-to-end on real data** |
-| Unit and end-to-end tests | 45 passed (synthetic fixtures, no network) |
+| Unit and end-to-end tests | 63 passed (synthetic fixtures, no network) |
 | PySpark parity test | written; needs Java, so it runs in CI |
 | PostgreSQL, MongoDB, Redis, Airflow, Docker, Kubernetes, S3, Snowflake, BigQuery, Databricks, R benchmark, OpenAI generation | code and config written but **not executed** in the reference run (need Docker, accounts or keys) |
 | Other subnets | the pipeline runs for any netuid (`NETUID=19 alphacast pipeline`), but **every result above is SN61 only**; no cross-subnet comparison has been run yet |
@@ -414,7 +414,8 @@ Any other subnet: `NETUID=19 alphacast pipeline`.
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/health` | status, model as-of date |
+| GET | `/health` | liveness: the process is up (status, version, model as-of date) |
+| GET | `/ready` | readiness: 200 when the history and forecast files open (with the forecast's observation and issue times), 503 listing what is missing |
 | GET | `/forecast?horizon=7` | point forecast, 80/95% bounds, P(up), GARCH σ, base-model predictions, stack weights |
 | GET | `/forecast/distribution?freq=1d` | headline distribution forecast: price quantiles q025-q975 for days 1-7 (or `freq=4h`), median, P(up), P(±10%) with `_bound` fields (`<` / `>` when outside the quantile grid), observation / issue / target snapshot times and blocks, model weights, baseline quantiles |
 | GET | `/metrics/probabilistic?freq=1d` | CRPS skill vs the stronger baseline with bootstrap CI, skill vs each baseline, two-sided DM p-value (and Holm), calibration, 80/95% coverage and width per model |

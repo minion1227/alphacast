@@ -35,17 +35,33 @@ SELECT
 FROM silver_daily
 GROUP BY SUBSTR(CAST(date AS CHAR(10)), 1, 7);
 
--- Model leaderboard: best model per horizon first.
+-- Point-forecast leaderboard: regressors only, best RMSE per horizon first. Direction classifiers have
+-- no RMSE (NULL), and NULLs sort first in SQLite, so they are kept out rather than ranked.
 CREATE VIEW v_model_leaderboard AS
 SELECT
     horizon,
     model,
     rmse,
     mae,
+    r2_oos_vs_rw,
     directional_accuracy,
     dm_pvalue_vs_rw,
     RANK() OVER (PARTITION BY horizon ORDER BY rmse) AS rmse_rank
-FROM gold_model_metrics;
+FROM gold_model_metrics
+WHERE kind = 'regressor' AND rmse IS NOT NULL;
+
+-- Direction-classifier leaderboard: ranked by Brier score (lower is better); compare with climatology.
+CREATE VIEW v_classifier_leaderboard AS
+SELECT
+    horizon,
+    model,
+    brier,
+    brier_climatology,
+    roc_auc,
+    directional_accuracy,
+    RANK() OVER (PARTITION BY horizon ORDER BY brier) AS brier_rank
+FROM gold_model_metrics
+WHERE kind = 'classifier' AND brier IS NOT NULL;
 
 -- Latest forecast per horizon with interval bounds in price space.
 CREATE VIEW v_latest_forecast AS

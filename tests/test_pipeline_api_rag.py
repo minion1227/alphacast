@@ -24,6 +24,13 @@ def test_end_to_end(trained, tmp_path, monkeypatch):
     # warehouse + SQL views
     lb = warehouse.read_sql(s, "SELECT * FROM v_model_leaderboard WHERE rmse_rank = 1")
     assert set(lb["horizon"]) == {1, 7}
+    # first place is a regressor with a finite RMSE equal to the horizon's minimum, never an unscored classifier
+    mm = warehouse.read_sql(s, "SELECT * FROM gold_model_metrics")
+    best = mm[mm["kind"] == "regressor"].groupby("horizon")["rmse"].min()
+    assert lb["rmse"].notna().all() and (lb.set_index("horizon")["rmse"] == best.reindex(lb["horizon"]).to_numpy()).all()
+    assert not set(lb["model"]) & set(mm.loc[mm["kind"] == "classifier", "model"])
+    cl = warehouse.read_sql(s, "SELECT * FROM v_classifier_leaderboard WHERE brier_rank = 1")
+    assert set(cl["horizon"]) == {1, 7} and cl["brier"].notna().all()
     assert len(warehouse.read_sql(s, "SELECT * FROM v_latest_forecast")) == 2
     assert len(warehouse.read_sql(s, "SELECT * FROM v_monthly_summary")) >= 8
     assert (s.data_dir / "bi" / "fact_model_metrics.csv").exists()

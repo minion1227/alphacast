@@ -103,6 +103,15 @@ def weekly_notes(daily: pd.DataFrame, netuid: int) -> list[Document]:
     return docs
 
 
+def _fmt(v, spec: str) -> str | None:
+    """A number for prose, or None when it is undefined (NaN / inf), so no passage ever says "nan%"."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return format(f, spec) if np.isfinite(f) else None
+
+
 def model_report_doc(settings: Settings) -> list[Document]:
     a = settings.artifacts_dir
     if not (a / "model_metrics.parquet").exists():
@@ -110,14 +119,22 @@ def model_report_doc(settings: Settings) -> list[Document]:
     m = pd.read_parquet(a / "model_metrics.parquet")
     fc = pd.read_parquet(a / "forecasts.parquet")
     reg = m[m["kind"] == "regressor"]
-    parts = ["Latest model evaluation (walk-forward, out-of-sample)."]
+    asof = pd.Timestamp(fc["asof_date"].max()).date() if len(fc) else "the latest run"
+    parts = [f"Point forecasts · RMSE: single-number price forecasts, walk-forward out-of-sample, data to {asof}. "
+             "The random walk (tomorrow = today) is the reference model every other model is measured against."]
     for h, g in reg.groupby("horizon"):
-        g = g.sort_values("rmse")
-        best = g.iloc[0]
-        rw = g[g["model"] == "random_walk"].iloc[0]
-        parts.append(f"Horizon {h} day(s): best model {best.model} with RMSE {best.rmse:.4f} vs random walk "
-                     f"{rw.rmse:.4f} (OOS R2 {best.r2_oos_vs_rw:+.3f}, directional accuracy "
-                     f"{best.directional_accuracy:.1%}, Diebold-Mariano p={best.dm_pvalue_vs_rw:.3f}).")
+        rw = g[g["model"] == "random_walk"]
+        others = g[(g["model"] != "random_walk") & g["rmse"].notna()].sort_values("rmse")
+        if rw.empty or others.empty:
+            continue
+        rw, best = rw.iloc[0], others.iloc[0]
+        stats = [x for x in (f"OOS R2 vs the random walk {_fmt(best.r2_oos_vs_rw, '+.3f')}" if _fmt(best.r2_oos_vs_rw, '+.3f') else None,
+                             f"directional accuracy {_fmt(best.directional_accuracy, '.1%')}" if _fmt(best.directional_accuracy, '.1%') else None,
+                             f"Diebold-Mariano p={_fmt(best.dm_pvalue_vs_rw, '.3f')}" if _fmt(best.dm_pvalue_vs_rw, '.3f') else None) if x]
+        beats, joined = best.rmse < rw.rmse, ", ".join(stats)
+        parts.append(f"Horizon {h} day(s): the random walk has RMSE {rw.rmse:.4f}; the best other model, {best.model}, "
+                     f"has RMSE {best.rmse:.4f}{f' ({joined})' if stats else ''}, so "
+                     f"{'it beats the random walk' if beats else 'no point model beats the random walk'}.")
     for r in fc.itertuples():
         w = json.loads(r.stack_weights)
         top = ", ".join(f"{k} {v:.2f}" for k, v in sorted(w.items(), key=lambda kv: -kv[1])[:3])
@@ -137,7 +154,7 @@ def distribution_forecast_doc(settings: Settings) -> list[Document]:
     if d1.empty or "obs_time" not in d1:
         return []
     r0 = d1.iloc[0]
-    parts = [f"Headline distribution forecast (combined model), issued {pd.Timestamp(r0.issued):%Y-%m-%d %H:%M} UTC "
+    parts = [f"Forecast range · latest headline distribution forecast (combined model), issued {pd.Timestamp(r0.issued):%Y-%m-%d %H:%M} UTC "
              f"from the pool snapshot at block {int(r0.obs_block)} ({pd.Timestamp(r0.obs_time):%Y-%m-%d %H:%M} UTC), "
              f"price {r0.last_close:.6f} TAO. Each target is the pool snapshot the same time of day h days later."]
     def b(r, k: str) -> str:
@@ -152,6 +169,45 @@ def distribution_forecast_doc(settings: Settings) -> list[Document]:
     parts.append("Probabilities shown as <2.5% or >97.5% lie beyond the model's outermost quantiles: the model only "
                  "says they are below or above that level.")
     return [Document(page_content=" ".join(parts), metadata={"source": "distribution_forecast", "type": "model"})]
+
+
+def distribution_accuracy_doc(settings: Settings) -> list[Document]:
+    """How well the forecast ranges scored (CRPS), per horizon: the answer to "which model is best"."""
+    a = settings.artifacts_dir
+    if not (a / "prob_metrics.parquet").exists():
+        return []
+    pm = pd.read_parquet(a / "prob_metrics.parquet")
+    if "crps_skill" not in pm:
+        return []
+    period = ""
+    if (a / "prob_summary.json").exists():
+        oos = json.loads((a / "prob_summary.json").read_text()).get("oos") or []
+        if len(oos) == 2:
+            period = f", {pd.Timestamp(oos[0]).date()} to {pd.Timestamp(oos[1]).date()}"
+    parts = [f"Forecast range · CRPS: distribution forecasts (ranges), walk-forward out-of-sample{period}. Skill is the "
+             "CRPS improvement over the tougher of two random-walk baselines (historical spread, EWMA volatility); "
+             "above 0 beats it. Intervals are 95% block-bootstrap intervals."]
+    base = {"rw_historical", "rw_ewma"}
+    for freq in ("4h", "1d"):
+        for h, g in pm[pm["freq"] == freq].groupby("horizon"):
+            c = g[g["model"] == "combo_crps"]
+            singles = g[~g["model"].isin(base | {"combo_crps", "combo_recal"}) & g["crps_skill"].notna()]
+            if c.empty:
+                continue
+            c = c.iloc[0]
+            name = f"{4 * h} hours" if freq == "4h" else f"{h} day(s)"
+            sk, lo, hi = _fmt(c.crps_skill, "+.1%"), _fmt(c.get("skill_lo95"), "+.1%"), _fmt(c.get("skill_hi95"), "+.1%")
+            if sk is None:
+                continue
+            txt = f"{name} ahead: the combined forecast's skill is {sk}"
+            if lo and hi:
+                txt += f" (95% interval {lo} to {hi}, {'clear of zero' if c.skill_lo95 > 0 else 'including zero'})"
+            if len(singles):
+                b = singles.sort_values("crps_skill", ascending=False).iloc[0]
+                txt += f"; the best single model is {b.model} ({_fmt(b.crps_skill, '+.1%')})"
+            cov = _fmt(c.get("coverage80"), ".1%")
+            parts.append(txt + (f"; its 80% ranges held {cov} of the time." if cov else "."))
+    return [Document(page_content=" ".join(parts), metadata={"source": "distribution_accuracy", "type": "model"})]
 
 
 def build_corpus(settings: Settings) -> list[Document]:
@@ -170,6 +226,7 @@ def build_corpus(settings: Settings) -> list[Document]:
         docs += weekly_notes(pd.read_parquet(daily_path), settings.netuid)
     docs += model_report_doc(settings)
     docs += distribution_forecast_doc(settings)
+    docs += distribution_accuracy_doc(settings)
     return docs
 
 

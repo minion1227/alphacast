@@ -89,8 +89,8 @@ spec:
           envFrom:
             - configMapRef: { name: alphacast-config }
             - secretRef: { name: alphacast-secrets }
-          readinessProbe:
-            httpGet: { path: /health, port: 8000 }
+          readinessProbe:  # /ready: 503 until the forecast and history artifacts can be served
+            httpGet: { path: /ready, port: 8000 }
             initialDelaySeconds: 5
           livenessProbe:
             httpGet: { path: /health, port: 8000 }

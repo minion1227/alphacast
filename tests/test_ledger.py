@@ -75,9 +75,20 @@ def test_record_is_append_only_and_scoring_waits_for_the_target(settings, tmp_pa
     json.dumps(s, allow_nan=False)
 
 
-def test_record_refuses_a_forecast_issued_after_its_target(settings, tmp_path):
-    snaps = _snaps("2026-12-01", 20)
-    _forecast(snaps, 5, pd.Timestamp("2026-12-05", tz="UTC")).to_parquet(
-        settings.artifacts_dir / "prob_forecast.parquet")
-    with pytest.raises(ValueError, match="not between"):
-        ledger.record(settings, tmp_path / "ledger")
+def test_record_leaves_out_a_forecast_issued_after_its_target(settings, tmp_path):
+    """Observation 2026-12-01 21:10: the 4h target is 12-02 01:10, the 1-day targets 12-02 and 12-03 21:10."""
+    lg, snaps = tmp_path / "ledger", _snaps("2026-12-01", 20)
+    path = settings.artifacts_dir / "prob_forecast.parquet"
+
+    _forecast(snaps, 5, pd.Timestamp("2026-12-05", tz="UTC")).to_parquet(path)  # every target has passed
+    assert ledger.record(settings, lg) == 0 and not (lg / "issued.csv").exists()
+
+    _forecast(snaps, 5, pd.Timestamp("2026-12-02 02:00", tz="UTC")).to_parquet(path)  # only the 4h one has
+    assert ledger.record(settings, lg) == 2
+    rec = pd.read_csv(lg / "issued.csv")
+    assert set(zip(rec["freq"], rec["horizon"], strict=True)) == {("1d", 1), ("1d", 2)}
+    assert (pd.to_datetime(rec["issued"]) < pd.to_datetime(rec["target_obs_time"])).all()
+
+    _forecast(snaps, 5, pd.Timestamp("2026-12-01 20:00", tz="UTC")).to_parquet(path)  # before its observation
+    with pytest.raises(ValueError, match="before its observation"):
+        ledger.record(settings, lg)
