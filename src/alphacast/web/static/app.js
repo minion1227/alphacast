@@ -1245,7 +1245,7 @@
   ];
   function shell() {
     const groups = [...new Set(ROUTES.map((r) => r.group))];
-    $("#nav").innerHTML = groups.map((g) => `<div class="nav-label">${g}</div>${ROUTES.filter((r) => r.group === g).map((r) =>
+    $("#nav").innerHTML = groups.map((g) => `<div class="nav-label"><span>${g}</span></div>${ROUTES.filter((r) => r.group === g).map((r) =>
       `<a href="#/${r.id}" data-route="${r.id}">${icon(r.icon)}<span>${r.title}</span></a>`).join("")}`).join("");
     pulse(); chip();
     $("#gh").href = D.meta.repo;
@@ -1423,7 +1423,7 @@
   }
   function setRail(on, save = true) {
     if (on) document.documentElement.setAttribute("data-side", "rail"); else document.documentElement.removeAttribute("data-side");
-    AC.hideTip(); syncSide();
+    AC.hideTip(); railTip(null); syncSide();
     if (save) store("ac-side", on ? "rail" : "full");
   }
   function setSideW(w, save = true) {
@@ -1465,6 +1465,23 @@
     });
     syncSide();
   })();
+  // In the rail a page's name shows beside its icon on hover or keyboard focus: one floating label outside the
+  // sidebar, so nothing in the sidebar changes when it folds.
+  const tipEl = document.createElement("div");
+  tipEl.className = "rail-tip"; tipEl.setAttribute("aria-hidden", "true"); document.body.appendChild(tipEl);
+  function railTip(a) {
+    if (!a || !isRail() || matchMedia("(max-width: 980px)").matches) { tipEl.classList.remove("on"); return; }
+    const r = a.getBoundingClientRect();
+    tipEl.textContent = a.textContent.trim();
+    tipEl.style.left = `${$("#side").getBoundingClientRect().right + 8}px`; tipEl.style.top = `${r.top + r.height / 2}px`;
+    tipEl.classList.add("on");
+  }
+  const navEl = $("#nav");
+  navEl.addEventListener("mouseover", (e) => { const a = e.target.closest("a"); if (a) railTip(a); });
+  navEl.addEventListener("mouseout", (e) => { const a = e.target.closest("a"); if (a && !a.contains(e.relatedTarget)) railTip(null); });
+  navEl.addEventListener("focusin", (e) => { const a = e.target.closest("a"); if (a && a.matches(":focus-visible")) railTip(a); });
+  navEl.addEventListener("focusout", () => railTip(null));
+  navEl.addEventListener("click", () => railTip(null));
 
   fetch("data.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((data) => {
     D = data;
