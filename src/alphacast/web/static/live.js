@@ -73,6 +73,16 @@
   }
 
   // ---------------------------------------------------------------- one tick per block
+  // A public node can lag far behind the chain (one served a head 4 hours old). Its answer counts as a
+  // failure, so the next node is tried: the head must be recent and never older than the block shown.
+  const MAX_LAG_MS = 10 * 60000;  // 50 blocks; loose enough for a visitor's clock being a few minutes off
+  function fresh(url, head, res, prevBlock) {
+    const n = parseInt(head.number, 16), now = pool(res), host = url.replace(/^https?:\/\//, "").split("/")[0];
+    if (!now.price) throw new Error("no pool state");
+    if (prevBlock && n < prevBlock) throw new Error(`${host} is behind the block already shown`);
+    if (now.time && Date.now() - now.time > MAX_LAG_MS) throw new Error(`${host} is ${Math.round((Date.now() - now.time) / 60000)} min behind`);
+    return [n, now];
+  }
   let lastDay = 0, lastUsd = 0, busy = false;
   async function refresh() {
     if (!cfg || busy) return;
@@ -81,9 +91,8 @@
     const prevBlock = ACLive.state && ACLive.state.block;
     const changed = {};
     try {
-      const [head, res] = await any((url) => batch(url, [["chain_getHeader", []], ["state_queryStorageAt", [keyList()]]]));
-      const n = parseInt(head.number, 16), now = pool(res);
-      if (!now.price) throw new Error("no pool state");
+      const [n, now] = await any((url) => batch(url, [["chain_getHeader", []], ["state_queryStorageAt", [keyList()]]])
+        .then(([head, res]) => fresh(url, head, res, prevBlock)));
       const s = { ...(ACLive.state || {}), block: n, ...now, fetched: Date.now() };
       const tasks = [];
       if (Date.now() - lastDay > 10 * 60000 || !s.day) {

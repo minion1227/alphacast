@@ -214,7 +214,7 @@ lexical embeddings that the OpenAI embedding mode is meant to address.
 | Component | Status |
 |---|---|
 | Chain ingestion, features, all 10 point learners (incl. PyTorch and TensorFlow), stacking, all 7 distribution models (incl. Chronos-3 on CPU), backtests, SQLite warehouse and views, BI exports, report, FastAPI, Streamlit, RAG (offline), notebooks | **run end-to-end on real data** |
-| Unit and end-to-end tests | 68 passed (synthetic fixtures, no network) |
+| Unit and end-to-end tests | 69 passed (synthetic fixtures, no network) |
 | PySpark parity test | written; needs Java, so it runs in CI |
 | PostgreSQL, MongoDB, Redis, Airflow, Docker, Kubernetes, S3, Snowflake, BigQuery, Databricks, R benchmark, OpenAI generation | code and config written but **not executed** in the reference run (need Docker, accounts or keys) |
 | Other subnets | the pipeline runs for any netuid (`NETUID=19 alphacast pipeline`), but **every result above is SN61 only**; no cross-subnet comparison has been run yet |

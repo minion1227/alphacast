@@ -223,3 +223,40 @@ def test_the_bundle_carries_backtest_replays(data):
         assert all(q is None or q == sorted(q) for row in r["q"] for q in row)
         assert any(all(v is not None for v in ys) for ys in r["y"])  # at least one completed forecast to replay
     assert '<script src="replay.js"></script>' in (TIME_JS.parent / "index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_live_price_skips_a_node_that_lags_behind_the_chain():
+    """live.js: a node serving an hours-old head is treated as down and the next node answers; a head older
+    than the block already shown is never taken; if every node lags, the page says Delayed, not Live."""
+    script = (TIME_JS.parent / "live.js").read_text(encoding="utf-8")
+    script = """
+    globalThis.window = globalThis;
+    globalThis.document = { hidden: false, addEventListener() {} };
+    const le = (v, bytes) => "0x" + Array.from({ length: bytes }, (_, i) => ((BigInt(v) >> BigInt(8 * i)) & 255n).toString(16).padStart(2, "0")).join("");
+    const NOW = Date.now(), nodes = { "https://lag.example": { n: 1000, t: NOW - 4 * 3600e3 }, "https://ok.example": { n: 3000, t: NOW - 5e3 } };
+    globalThis.fetch = async (url, opt) => {
+      const nd = nodes[url], body = JSON.parse(opt.body);
+      const out = (Array.isArray(body) ? body : [body]).map((c) => ({ id: c.id, jsonrpc: "2.0", result: c.method === "chain_getHeader"
+        ? { number: "0x" + nd.n.toString(16) }
+        : c.method === "state_queryStorageAt" ? [{ changes: [["kt", le(5e12, 8)], ["ka", le(1e15, 8)], ["kti", le(nd.t, 8)]] }] : "0xhash" }));
+      return { ok: true, json: async () => (Array.isArray(body) ? out : out[0]) };
+    };
+    """ + script + """
+    const L = window.ACLive, cfg = { endpoints: ["https://lag.example", "https://ok.example"], blocks_per_day: 7200, refresh_s: 3600,
+      keys: { tao_in: "kt", alpha_in: "ka", moving: "km", volume: "kv", time: "kti" } };
+    (async () => {
+      const rec = [];
+      L.start(cfg); await new Promise((r) => setTimeout(r, 50));
+      rec.push([L.status, L.state && L.state.block]);
+      nodes["https://ok.example"].n = 2990;  // the good node now serves an older head than the one shown
+      await L.refresh(); rec.push([L.status, L.state.block]);
+      nodes["https://ok.example"] = { n: 3001, t: NOW - 3 * 3600e3 };  // every node lags
+      await L.refresh(); rec.push([L.status, L.state.block, L.error]);
+      console.log(JSON.stringify(rec)); process.exit(0);
+    })();
+    """
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    assert out[0] == ["live", 3000]  # the lagging node was skipped
+    assert out[1][1] == 3000 and out[1][0] == "stale"  # an older head is not taken
+    assert out[2][:2] == ["stale", 3000] and "behind" in out[2][2]  # shown as Delayed, with the reason
