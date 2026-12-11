@@ -11,6 +11,8 @@ your system setting). A Streamlit version also runs at [alphacast.streamlit.app]
 
 [![alphacast dashboard: model accuracy](docs/img/dashboard_accuracy.png)](https://minion1227.github.io/alphacast/#/accuracy)
 
+[![alphacast dashboard: replay a forecast](docs/img/dashboard_replay.png)](https://minion1227.github.io/alphacast/#/replay)
+
 > Research project. Crypto returns are close to unpredictable; nothing here is financial advice.
 > The point is to measure honestly how much signal there is and to quantify the uncertainty.
 
