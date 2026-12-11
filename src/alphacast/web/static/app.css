@@ -561,7 +561,7 @@ pre.json { margin: 0; max-height: 360px; overflow: auto; font-size: 12px; line-h
 .side-grip:hover::after, .side-grip:focus-visible::after, .app.resizing .side-grip::after { opacity: .85; }
 .side-grip:focus-visible { outline: none; }
 /* the tab sits wholly inside the sidebar, against its right border */
-.side-fold { position: fixed; top: 50%; left: calc(var(--side-w) - 11px); z-index: 46; width: 10px; height: 26px; padding: 0;
+.side-fold { position: fixed; top: 50%; left: calc(var(--side-w) - 11px); z-index: 46; width: 10px; height: 78px; padding: 0;
              display: grid; place-items: center; transform: translateY(-50%); cursor: pointer;
              border: 1px solid var(--line); border-right: 0; border-radius: 5px 0 0 5px; background: var(--card); color: var(--text-3);
              transition: left var(--fold) var(--ease), color .15s var(--ease), background .15s var(--ease); }
