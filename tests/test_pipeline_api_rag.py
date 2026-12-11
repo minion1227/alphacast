@@ -69,3 +69,20 @@ def test_end_to_end(trained, tmp_path, monkeypatch):
     assert client.get("/forecast", params={"horizon": 99}).status_code == 404
     assert len(client.get("/history", params={"days": 30}).json()) == 30
     assert client.post("/ask", json={"question": "When did the first TAO halving happen?"}).status_code == 200
+
+
+def test_a_selling_rule_is_valued_every_day_not_only_at_the_end():
+    """The value curve adds the alpha still held, priced into that day's pool: a holding rule is worth its
+    inventory along the way, and on the last day, when every rule has sold, value equals TAO received."""
+    import numpy as np
+    import pandas as pd
+
+    n = 10
+    days = pd.DataFrame({"date": pd.date_range("2026-01-01", periods=n, freq="D", tz="UTC"),
+                         "tao_x": np.linspace(1000, 1200, n), "alpha_x": np.full(n, 250_000.0)})
+    for mode in ("daily", "weekly", "hold"):
+        tao, received, sales, value = selling.simulate(days, None, 100.0, 7, 0.0, mode, fee_pct=0.5)
+        assert len(value) == n and value.iloc[-1] == pytest.approx(received.iloc[-1]) == pytest.approx(tao)
+        assert (value >= received - 1e-12).all()
+    _, rec, _, val = selling.simulate(days, None, 100.0, 7, 0.0, "hold")
+    assert rec.iloc[0] == 0 and val.iloc[0] == pytest.approx(selling.swap_alpha_for_tao(100.0, 1000.0, 250_000.0))

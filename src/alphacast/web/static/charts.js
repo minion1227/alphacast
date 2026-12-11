@@ -223,11 +223,28 @@
     // marks outside the plot group appear as the sweep reaches their x position
     const at = (x) => `--d:${(0.2 + (1.5 * (x - mL)) / pw).toFixed(3)}s`;
 
-    // ---- bands
+    // ---- shaded periods (an annotated stretch of time), labelled along their top edge
+    for (const sp of spec.spans || []) {
+      const a = Math.max(X(sp.x0), mL), b = Math.min(X(sp.x1), mL + pw);
+      if (b <= a) continue;
+      el("rect", { x: a, y: mT, width: b - a, height: ph, fill: P.ink, "fill-opacity": 0.06 }, plot);
+      for (const x of [a, b]) el("line", { x1: x, x2: x, y1: mT, y2: mT + ph, stroke: P.axis, "stroke-dasharray": "2 3" }, plot);
+      // the full label when it fits inside; else the short one, which may run past a narrow span. Second row:
+      // the first belongs to vertical markers.
+      const lab = [sp.label, sp.short].find((t) => t && textW(t, 11, 600) + 12 <= b - a) || (b - a >= 14 ? sp.short : null);
+      if (lab) {
+        const w = textW(lab, 11, 600), lx = Math.min(a + 6, mL + pw - w - 2);
+        el("text", { x: lx, y: mT + 27, "font-size": 11, "font-weight": 600, fill: P.ink2, stroke: P.surface, "stroke-width": 4,
+          "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = lab;
+      }
+    }
+    // ---- bands (outline: an earlier range drawn as a thin edge, no fill)
     for (const b of bands) {
       const pts = [], back = [];
       b.x.forEach((xv, i) => { if (finite(b.lo[i]) && finite(b.hi[i])) { pts.push(`${X(xv)},${Y(b.hi[i])}`); back.push(`${X(xv)},${Y(b.lo[i])}`); } });
-      el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: b.color || `rgba(${P.rgb}, ${b.alpha ?? 0.2})`, class: "ac-fade" }, plot);
+      if (b.outline) el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: "none", stroke: b.color || P.ink2, "stroke-width": 1.3,
+        "stroke-dasharray": b.dash || "4 3", "stroke-linejoin": "round" }, plot);
+      else el("polygon", { points: pts.concat(back.reverse()).join(" "), fill: b.color || `rgba(${P.rgb}, ${b.alpha ?? 0.2})`, class: "ac-fade" }, plot);
     }
     // ---- error bars (an interval per x, with caps and an optional label above it)
     const errs = (spec.errors || []).filter((e) => inX(e.x) && finite(e.lo) && finite(e.hi));
@@ -250,8 +267,8 @@
       const x = X(v.x);
       el("line", { x1: x, x2: x, y1: mT, y2: mT + ph, stroke: P.axis, "stroke-width": 1, "stroke-dasharray": v.dash || null }, plot);
       if (v.label && v.flat) {  // a horizontal label beside the line, flipped to the left near the right edge
-        const w = textW(v.label, 11, 600), right = x + 6 + w <= mL + pw;
-        el("text", { x: right ? x + 6 : x - 6, y: mT + 11, "text-anchor": right ? "start" : "end", "font-size": 11, "font-weight": 600,
+        const w = textW(v.label, 11, 600), right = x + 6 + w <= mL + pw, lx = right ? x + 6 : Math.max(x - 6, mL + w + 4);
+        el("text", { x: lx, y: mT + 11, "text-anchor": right ? "start" : "end", "font-size": 11, "font-weight": 600,
           fill: P.ink2, stroke: P.surface, "stroke-width": 4, "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = v.label;
       } else if (v.label) {
         const t = el("text", { x: x - 5, y: mT + 4, transform: `rotate(-90 ${x - 5} ${mT + 4})`, "text-anchor": "end",
@@ -304,7 +321,7 @@
       if (!finite(p.y) || !inX(p.x)) continue;
       const cx = X(p.x), cy = Y(p.y), col = p.color || P.blue, r = p.r || 5;
       if (p.flash) el("circle", { cx, cy, r, fill: col, class: "ac-flash" }, svg);
-      if (p.ring) el("circle", { cx, cy, r: r + 3.5, fill: "none", stroke: col, "stroke-width": 1.5, opacity: 0.55 }, svg);
+      if (p.ring) el("circle", { cx, cy, r: r + 3.5, fill: "none", stroke: col, "stroke-width": 1.5, opacity: p.ringOpacity ?? 0.55 }, svg);
       el("circle", { cx, cy, r, fill: p.hollow ? P.surface : col, stroke: p.hollow ? col : P.surface, "stroke-width": p.hollow ? 2.5 : 2 }, svg);
       if (p.label) {
         const w = textW(p.label, 11.5, 600), right = p.side ? p.side === "right" : cx + 10 + w <= W - 2;
@@ -314,8 +331,13 @@
       }
     }
     // ---- direct labels at the right end
-    for (const l of spec.endLabels || []) {
-      el("text", { x: mL + pw + 8, y: Y(l.y) + 4, "font-size": 11.5, fill: P.ink, "font-weight": l.bold ? 600 : 400, class: "ac-late" }, svg).textContent = l.text;
+    // labels that would overlap are pushed apart (at least one line between them), keeping their order
+    const ends = (spec.endLabels || []).map((l) => ({ ...l, py: Y(l.y) + 4 })).sort((p1, p2) => p1.py - p2.py);
+    for (let i = 1; i < ends.length; i++) ends[i].py = Math.max(ends[i].py, ends[i - 1].py + 14);
+    const over = ends.length ? ends[ends.length - 1].py - (mT + ph) : 0;
+    if (over > 0) ends.forEach((l) => { l.py -= over; });
+    for (const l of ends) {
+      el("text", { x: mL + pw + 8, y: l.py, "font-size": 11.5, fill: P.ink, "font-weight": l.bold ? 600 : 400, class: "ac-late" }, svg).textContent = l.text;
     }
 
     // ---- hover layer

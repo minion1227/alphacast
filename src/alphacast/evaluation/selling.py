@@ -42,11 +42,13 @@ def swap_alpha_for_tao(alpha: float, tao_in: float, alpha_in: float) -> float:
 
 
 def simulate(days: pd.DataFrame, signal: pd.Series | None, daily_alpha: float, max_hold: int,
-             threshold: float, mode: str, fee_pct: float = 0.0, fixed_cost: float = 0.0) -> tuple[float, pd.Series, int]:
+             threshold: float, mode: str, fee_pct: float = 0.0, fixed_cost: float = 0.0) -> tuple[float, pd.Series, int, pd.Series]:
     """mode: daily | weekly | hold | signal. ``days`` carries the execution reserves (tao_x, alpha_x).
 
-    Returns (TAO received, cumulative TAO per day, number of sales)."""
-    inventory, age, received, sales = 0.0, 0, [], 0
+    Returns (TAO received, cumulative TAO received per day, number of sales, value per day). The value is
+    the TAO received so far plus the alpha still held, priced as if sold into that day's pool (after the
+    fee): rules that hold can then be compared with rules that sell on any day, not only at the end."""
+    inventory, age, received, value, sales = 0.0, 0, [], [], 0
     n = len(days)
     tao_x, alpha_x = days["tao_x"].to_numpy(), days["alpha_x"].to_numpy()
     sig = None if signal is None else np.asarray(signal, dtype=float)
@@ -67,8 +69,9 @@ def simulate(days: pd.DataFrame, signal: pd.Series | None, daily_alpha: float, m
             tao = swap_alpha_for_tao(inventory, tao_x[i], alpha_x[i]) * (1 - fee_pct / 100) - fixed_cost
             inventory, age, sales = 0.0, 0, sales + 1
         received.append(tao)
+        value.append(swap_alpha_for_tao(inventory, tao_x[i], alpha_x[i]) * (1 - fee_pct / 100))
     s = pd.Series(received, index=days["date"]).cumsum()
-    return float(s.iloc[-1]), s, sales
+    return float(s.iloc[-1]), s, sales, s + pd.Series(value, index=days["date"])
 
 
 def _execution_reserves(days: pd.DataFrame, snaps: pd.DataFrame, delay: int) -> pd.DataFrame:
@@ -98,8 +101,8 @@ def replay(days: pd.DataFrame, daily_alpha: float = 500.0, max_hold: int = 14, t
            fee_pct: float = 0.0, fixed_cost: float = 0.0) -> dict:
     out = {}
     for name, (mode, sig) in _signals(days).items():
-        tao, curve, sales = simulate(days, sig, daily_alpha, max_hold, threshold, mode, fee_pct, fixed_cost)
-        out[name] = {"tao": tao, "curve": curve, "sales": sales}
+        tao, curve, sales, value = simulate(days, sig, daily_alpha, max_hold, threshold, mode, fee_pct, fixed_cost)
+        out[name] = {"tao": tao, "curve": curve, "sales": sales, "value": value}
     return out
 
 
@@ -172,8 +175,9 @@ def run(settings: Settings, horizon: int = 7, daily_alpha: float = 500.0, max_ho
         "robustness": {"scenarios": scenarios, "start_dates": starts, "start_summary": start_summary,
                        "n_cases": len(grid), "sell_daily_best_non_oracle": int(daily_best)},
     }
-    pd.DataFrame({k: v["curve"] for k, v in res.items()}).reset_index().to_parquet(
-        settings.artifacts_dir / "selling_curves.parquet", index=False)
+    # per day and rule: cumulative TAO received, and the value (received + unsold alpha at that day's pool)
+    pd.DataFrame({**{k: v["curve"] for k, v in res.items()}, **{f"{k}:value": v["value"] for k, v in res.items()}}) \
+        .reset_index().to_parquet(settings.artifacts_dir / "selling_curves.parquet", index=False)
     artifacts.save_json(settings, "selling_backtest.json", summary)
     for k, v in summary["vs_sell_daily_pct"].items():
         log.info("  %-16s %10.2f TAO  (%+.2f%% vs sell_daily, %d sales)", k, totals[k], v, res[k]["sales"])

@@ -147,6 +147,27 @@ def score(settings: Settings, ledger_dir: Path = LEDGER_DIR) -> int:
     return len(out)
 
 
+def previous_issue(current: str | None, ledger_dir: Path = LEDGER_DIR) -> dict | None:
+    """The last issue recorded before ``current`` (an ISO time), as the dashboard compares it: per row the
+    target snapshot and the 2.5/10/50/90/97.5% quantiles. None when the ledger holds no earlier issue."""
+    issued = _read(ledger_dir / ISSUED)
+    if issued.empty or not current:
+        return None
+    t = pd.to_datetime(issued["issued"], utc=True)
+    earlier = issued[t < pd.Timestamp(current) - pd.Timedelta(minutes=30)]  # a rerun of the same night is not "previous"
+    if earlier.empty:
+        return None
+    t = pd.to_datetime(earlier["issued"], utc=True)
+    rows = earlier[t == t.max()]
+    qc = ["q025", "q100", "q500", "q900", "q975"]
+    return {"issued": _iso(t.max()), "spec": str(rows["spec"].iloc[0]), "levels": [0.025, 0.1, 0.5, 0.9, 0.975],
+            "rows": [{"freq": r["freq"], "h": int(r["horizon"]), "obs": _iso(r["obs_time"]), "obs_block": int(r["obs_block"]),
+                      "target": _iso(r["target_label"]), "tobs": _iso(r["target_obs_time"]),
+                      "tobs_block": int(r["target_obs_block"]),
+                      "last": float(r["last_close"]), "q": [float(r[c]) for c in qc]}
+                     for _, r in rows.sort_values(["freq", "horizon"]).iterrows()]}
+
+
 def _missed_days(issued: pd.DataFrame, now: pd.Timestamp) -> tuple[int, int]:
     """(expected daily runs, missed ones) since the first run. A day counts once its 00:23 UTC run
     has had six hours to finish."""
@@ -183,8 +204,9 @@ def summary(ledger_dir: Path = LEDGER_DIR, now: pd.Timestamp | None = None) -> d
                     "baseline": strong, "skill": float(1 - s["crps"].mean() / bc[strong]),
                     **{f"skill_{_ABBR[b]}": float(1 - s["crps"].mean() / v) for b, v in bc.items()}}
         by.append(rec)
-    cols = ["freq", "horizon", "issued", "obs_time", "obs_block", "target_obs_time", "last_close", "q100", "q500",
-            "q900", "realised_time", "realised_price", "in80", "in95", "crps"]
+    cols = ["freq", "horizon", "issued", "obs_time", "obs_block", "target_obs_time", "target_obs_block", "last_close",
+            "q025", "q100", "q500", "q900", "q975", "realised_time", "realised_block", "realised_price", "in80", "in95",
+            "crps", "scored_at"]
     recent = df.sort_values(["target_obs_time", "freq", "horizon"], ascending=False)
     rows = [{k: (None if pd.isna(v) else (bool(v) if k in ("in80", "in95") else v)) for k, v in r.items()}
             for r in recent[[c for c in cols if c in recent]].head(60).to_dict("records")]

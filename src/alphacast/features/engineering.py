@@ -36,6 +36,10 @@ def intraday_frame(chain: pd.DataFrame, market: pd.DataFrame | None) -> pd.DataF
         "tao_emission_per_block": df["tao_in_emission_rao"] / RAO_PER_TAO,
         "alpha_emission_per_block": (df["alpha_in_emission_rao"] + df["alpha_out_emission_rao"].fillna(0)) / RAO_PER_TAO,
     })
+    # diagnostic only, never a feature: the swap's stored price (AlphaSqrtPrice squared). It froze on SN61 from
+    # June to August 2026 while the reserves moved, which is why every price above comes from the reserves.
+    if "alpha_sqrt_price" in df:
+        out["stored_price"] = pd.to_numeric(df["alpha_sqrt_price"], errors="coerce") ** 2
     if market is not None and len(market):
         m = market.sort_values("timestamp")[["timestamp", "tao_usd_close", "usd_volume"]]
         out = pd.merge_asof(out, m, on="timestamp", direction="backward", tolerance=pd.Timedelta("2h"))
@@ -79,7 +83,12 @@ def daily_frame(intraday: pd.DataFrame, network: pd.DataFrame | None = None, net
         "tao_emission_per_block": g["tao_emission_per_block"].mean(),
         "alpha_emission_per_block": g["alpha_emission_per_block"].mean(),
         "n_samples": g["price"].count(),
+        # the snapshot the close is read from, so a daily close can be traced to its block
+        "close_block": g["block"].last(),
+        "close_time": h.assign(_t=h.index)["_t"].resample("1D").last(),
     })
+    if "stored_price" in h:  # the value at the close snapshot itself (last() would skip a missing one)
+        d["stored_price"] = h["stored_price"].reindex(d["close_time"]).to_numpy()
     if "tao_usd_close" in h:
         d["tao_usd"] = g["tao_usd_close"].last()
         d["usd_volume_tao_market"] = g["usd_volume"].sum()

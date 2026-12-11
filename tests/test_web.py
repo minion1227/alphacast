@@ -260,3 +260,123 @@ def test_the_live_price_skips_a_node_that_lags_behind_the_chain():
     assert out[0] == ["live", 3000]  # the lagging node was skipped
     assert out[1][1] == 3000 and out[1][0] == "stale"  # an older head is not taken
     assert out[2][:2] == ["stale", 3000] and "behind" in out[2][2]  # shown as Delayed, with the reason
+
+
+def test_the_price_chart_annotations_come_from_the_data():
+    """Frozen stored price: a run of 7+ closes with one stored value while the reserve price moved; a
+    shorter run, or one where nothing moved, is not labelled. Emission-bar crossings only from the gate's start."""
+    import numpy as np
+    import pandas as pd
+
+    n = 30
+    d = pd.DataFrame({"date": pd.date_range("2026-06-20", periods=n, freq="D", tz="UTC"),
+                      "close": 0.004 + 0.0001 * np.arange(n), "stored_price": 0.004 + 0.0001 * np.arange(n),
+                      "close_block": 8_000_000 + 7200 * np.arange(n), "net_rank": np.arange(n) % 40 + 1,
+                      "net_share_over_bar": np.where(np.arange(n) < 20, -1.0, 1.0)})
+    d.loc[3:12, "stored_price"] = 0.004071  # 10 closes frozen while the close climbs
+    d.loc[16:19, "stored_price"] = 0.0055   # 4 closes: too short to call frozen
+    d.loc[2, "net_share_over_bar"] = 1.0    # a flip before the gate went live: not a crossing
+    regimes = [{"key": "emission_gate", "date": "2026-06-25"}]
+    a = bundle._annotations(d, regimes)
+    assert a["frozen"] == [{"start": "2026-06-23", "end": "2026-07-02", "value": 0.004071, "lo": 0.0043, "hi": 0.0052,
+                            "block0": 8_000_000 + 7200 * 3, "block1": 8_000_000 + 7200 * 12}]
+    assert a["bar"] == [{"date": "2026-07-10", "dir": "above", "rank": 21}]
+
+    flat = d.assign(close=0.004)  # stored price unchanged and the reserves unchanged too: nothing was frozen
+    assert bundle._annotations(flat, regimes)["frozen"] == []
+    assert bundle._annotations(d, [])["bar"] == []
+
+
+def test_the_bundle_carries_the_pool_snapshots_and_the_previous_issue(data):
+    """Inspect this block needs each plotted close's block, time and reserves, aligned with the daily series;
+    the 4-hour view needs the recent snapshots; compare needs the previous issue (or null)."""
+    pool, daily = data["pool"], data["daily"]
+    assert pool is not None
+    pd_ = pool["daily"]
+    assert len(pd_["block"]) == len(pd_["tao"]) == len(pd_["alpha"]) == len(daily["date"])
+    for i in (0, len(daily["date"]) // 2, -1):
+        if pd_["tao"][i] and pd_["alpha"][i] and daily["close"][i]:
+            assert pd_["tao"][i] / pd_["alpha"][i] == pytest.approx(daily["close"][i], rel=1e-6)
+    blocks = [b for b in pd_["block"] if b is not None]
+    assert blocks == sorted(blocks)
+    rc = pool.get("recent")
+    if rc:
+        assert len(rc["t"]) == len(rc["price"]) == len(rc["block"]) > 0
+    assert {"frozen", "bar"} <= set(data["annotations"])
+    assert "previous" in data and (data["previous"] is None or data["previous"]["rows"])
+    sc = data["selling_curves"]
+    if sc:
+        assert set(sc["value"]) <= set(sc["received"]) and all(len(v) == len(sc["date"]) for v in sc["received"].values())
+    assert '<script src="insight.js"></script>' in (TIME_JS.parent / "index.html").read_text(encoding="utf-8")
+
+
+def test_the_snapshot_keeps_the_recent_four_hour_snapshots(tmp_path):
+    import pandas as pd
+
+    from alphacast.storage import snapshot
+
+    assert "selling_curves.parquet" in snapshot.ARTIFACT_FILES
+    t = pd.date_range("2026-10-01 01:10", periods=6 * 60, freq="4h", tz="UTC")
+    full = tmp_path / "silver_intraday.parquet"
+    pd.DataFrame({"timestamp": t, "block": range(len(t)), "price": 0.004, "tao_in": 8000.0, "alpha_in": 2e6,
+                  "stored_price": None, "volume_cum": 1.0}).to_parquet(full)
+    r = pd.read_parquet(snapshot.write_recent(full, tmp_path / snapshot.RECENT_INTRADAY))
+    assert list(r.columns) == ["timestamp", "block", "price", "tao_in", "alpha_in", "stored_price"]
+    assert r["timestamp"].max() == t[-1] and r["timestamp"].min() > t[-1] - pd.Timedelta(days=snapshot.RECENT_DAYS)
+
+
+INSIGHT_JS = TIME_JS.parent / "insight.js"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_insight_explains_a_price_compares_issues_and_finds_where_rules_part():
+    """insight.js: the price from the reserves and what the stored price said; the shared target of two
+    issues (daily ones overlap, 4-hour ones never do); when two selling rules drift apart; a forecast's steps."""
+    script = INSIGHT_JS.read_text(encoding="utf-8") + r"""
+    const I = globalThis.ACInsight, lv = [0.025, 0.1, 0.5, 0.9, 0.975];
+    const fz = [{ start: "2026-06-25", end: "2026-08-11", value: 0.004071 }];
+    const calc = [
+      I.snapshotCalc({ t: "2026-07-10T21:10:00Z", tao: 8000, alpha: 1e6, stored: 0.004071 }, fz),
+      I.snapshotCalc({ t: "2026-05-10T21:10:00Z", tao: 8000, alpha: 2e6, stored: 0.004 }, fz),
+      I.snapshotCalc({ t: "2026-12-01T21:10:00Z", tao: 8000, alpha: 2e6, stored: null }, fz),
+      I.snapshotCalc({ t: "2026-12-01T21:10:00Z", tao: 8000, alpha: 0 }, fz)];
+    const q = (m) => [0.8 * m, 0.9 * m, m, 1.1 * m, 1.2 * m];
+    const prev = { issued: "2026-12-09T00:41:00Z", levels: lv, rows: [
+      { freq: "1d", h: 1, target: "2026-12-10", q: q(1.0) }, { freq: "1d", h: 2, target: "2026-12-11", q: q(1.0) },
+      { freq: "1d", h: 3, target: "2026-12-12", q: q(1.0) },
+      { freq: "4h", h: 1, target: "2026-12-09 00:00:00+00:00", q: q(1.0) }] };
+    const cur = [1, 2, 3].map((h) => ({ h, target: `2026-12-1${h}`, median: 1.02, q: q(1.02).map((v, i) => i === 1 || i === 3 ? 1.02 + (v - 1.02) * 0.5 : v) }));
+    const c4 = [{ h: 1, target: "2026-12-10 00:00:00+00:00", median: 1, q: q(1) }];
+    const cmp = { at1: I.compare(cur, prev, "1d", 1, lv), at3: I.compare(cur, prev, "1d", 3, lv),
+      h4: I.compare(c4, prev, "4h", 1, lv), none: I.compare(cur, null, "1d", 1, lv), grid: I.compare(cur, { ...prev, rows: prev.rows.filter((r) => r.freq === "1d") }, "4h", 1, lv) };
+    const dv = I.divergence([1, 2, 3, 4, 5, 6], [1, 2.1, 3, 4.2, 5.3, 6.4]);
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const st = [I.steps({ issued: "2026-12-09T00:41:00Z", target_obs_time: "2026-12-09 21:10:00+00:00", realised_price: 1, in80: true, scored_at: "2026-12-10T00:22:00Z" }, now),
+      I.steps({ issued: "2026-12-10T00:41:00Z", target_obs_time: "2026-12-10 21:10:00+00:00", realised_price: null }, now),
+      I.steps({ issued: "2026-12-09T00:41:00Z", target_obs_time: "2026-12-10 09:10:00+00:00", realised_price: null }, now)];
+    console.log(JSON.stringify({ calc, cmp, dv, st }));
+    """
+    o = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    c = o["calc"]
+    assert c[0]["price"] == pytest.approx(0.008) and c[0]["stored"]["kind"] == "frozen"
+    assert c[0]["stored"]["off"] == pytest.approx(100 * (0.004071 / 0.008 - 1)) and c[0]["stored"]["since"] == "2026-06-25"
+    assert c[1]["stored"] == {"kind": "match", "value": 0.004, "off": pytest.approx(0.0)}
+    assert c[2]["stored"] == {"kind": "none"} and c[3] is None
+
+    m = o["cmp"]
+    a1 = m["at1"]  # the 1-day forecast's target was the previous issue's 2-day target
+    assert a1["state"] == "ok" and a1["hCur"] == 1 and a1["hPrev"] == 2 and a1["exact"] and a1["n"] == 2
+    assert a1["dMed"] == pytest.approx(2.0) and a1["dWidth"] == pytest.approx(100 * (0.102 / 0.2 - 1))
+    a3 = m["at3"]  # no shared 3-day target: the latest shared one (the 2-day) is used, and said to be inexact
+    assert a3["state"] == "ok" and a3["hCur"] == 2 and a3["hPrev"] == 3 and not a3["exact"]
+    assert m["h4"]["state"] == "noshared" and m["none"] == {"state": "none"} and m["grid"]["reason"] == "grid"
+
+    dv = o["dv"]
+    assert dv["first"] == 1 and dv["apart"] == 3  # apart at 1, together again at 2, apart for good from 3
+    assert dv["maxI"] == 5 and dv["final"] == pytest.approx(100 * (6.4 / 6 - 1))
+    assert dv["gap"][1] == pytest.approx(0.1)
+
+    s = o["st"]
+    assert s[0]["target"]["done"] and s[0]["scored"]["done"] and s[0]["inside"] is True
+    assert not s[1]["target"]["done"] and not s[1]["scored"]["waiting"] and s[1]["inside"] is None
+    assert s[2]["target"]["done"] and s[2]["scored"]["waiting"]

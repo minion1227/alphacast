@@ -92,3 +92,29 @@ def test_record_leaves_out_a_forecast_issued_after_its_target(settings, tmp_path
     _forecast(snaps, 5, pd.Timestamp("2026-12-01 20:00", tz="UTC")).to_parquet(path)  # before its observation
     with pytest.raises(ValueError, match="before its observation"):
         ledger.record(settings, lg)
+
+
+def test_previous_issue_is_the_last_night_before_the_current_one(settings, tmp_path):
+    """The dashboard's "Compare with previous issue": the latest earlier issue with its target snapshots and
+    quantiles; a rerun the same night is not "previous", and the first issue has none."""
+    lg = tmp_path / "ledger"
+    snaps = _snaps("2026-12-01", 60)
+    snaps.to_parquet(settings.processed_dir / "silver_intraday.parquet")
+    first, second = pd.Timestamp("2026-12-02 00:32", tz="UTC"), pd.Timestamp("2026-12-03 00:31", tz="UTC")
+    for i_obs, issued in ((5, first), (11, second)):
+        _forecast(snaps, i_obs, issued).to_parquet(settings.artifacts_dir / "prob_forecast.parquet")
+        assert ledger.record(settings, lg) == 3
+
+    assert ledger.previous_issue(None, lg) is None
+    assert ledger.previous_issue(first.isoformat(), lg) is None  # nothing before the first issue
+    for now in (second, second + pd.Timedelta(minutes=20)):  # a rerun of the same night still compares with the day before
+        p = ledger.previous_issue(now.isoformat(), lg)
+        assert pd.Timestamp(p["issued"]) == first and p["spec"] == "test-spec"
+        assert p["levels"] == [0.025, 0.1, 0.5, 0.9, 0.975]
+        assert [(r["freq"], r["h"]) for r in p["rows"]] == [("1d", 1), ("1d", 2), ("4h", 1)]
+        r1 = p["rows"][0]
+        assert r1["obs_block"] == snaps["block"].iloc[5] and r1["last"] == pytest.approx(snaps["price"].iloc[5])
+        assert r1["q"] == sorted(r1["q"]) and r1["q"][2] == pytest.approx(r1["last"])
+        # the 2-day target of the first issue is the 1-day target of the second: the two can be compared there
+        assert pd.Timestamp(p["rows"][1]["target"]) == pd.Timestamp("2026-12-03", tz="UTC")
+    assert pd.Timestamp(ledger.previous_issue((second + pd.Timedelta(days=1)).isoformat(), lg)["issued"]) == second

@@ -127,6 +127,82 @@ def _daily(daily: pd.DataFrame) -> dict:
     return out
 
 
+def _pool_rows(d: pd.DataFrame, tcol: str, bcol: str) -> dict:
+    """Where each plotted price comes from: the snapshot's block and time, the two reserves (exact enough to
+    redo the division) and, while it existed, the swap's stored price."""
+    out = {"t": [_iso(t) if pd.notna(t) else None for t in d[tcol]],
+           "block": [int(b) if pd.notna(b) else None for b in d[bcol]],
+           "tao": [_num(v, 12) for v in d["tao_in"]], "alpha": [_num(v, 12) for v in d["alpha_in"]]}
+    if "stored_price" in d:
+        out["stored"] = [_num(v, 8) for v in d["stored_price"]]
+    return out
+
+
+def _pool(settings: Settings, daily: pd.DataFrame) -> dict | None:
+    """Pool snapshots behind the prices: one per daily close (aligned with ``daily``), and the last weeks of
+    4-hour snapshots. None for a snapshot built before blocks were kept with the daily closes."""
+    if "close_block" not in daily:
+        return None
+    out = {"daily": _pool_rows(daily.sort_values("date"), "close_time", "close_block")}
+    p = settings.processed_dir
+    src = p / "silver_intraday.parquet" if (p / "silver_intraday.parquet").exists() else p / snapshot.RECENT_INTRADAY
+    if src.exists():
+        r = pd.read_parquet(src).sort_values("timestamp")
+        r = r[r["timestamp"] > r["timestamp"].max() - pd.Timedelta(days=snapshot.RECENT_DAYS)]
+        out["recent"] = _pool_rows(r, "timestamp", "block") | {"price": [_num(v, 10) for v in r["price"]]}
+    return out
+
+
+def _annotations(daily: pd.DataFrame, regimes: list[dict]) -> dict:
+    """Events the price chart labels, found in the data itself:
+    - ``frozen``: runs of 7+ daily closes where the swap's stored price did not change while the reserves did;
+    - ``bar``: days SN61 crossed the emission-gate bar (share above or below the 32nd subnet's), from the day
+      the gate went live."""
+    d = daily.sort_values("date").reset_index(drop=True)
+    frozen = []
+    if "stored_price" in d:
+        sp = d["stored_price"]
+        same = (sp.notna() & ((sp - sp.shift()).abs() <= 1e-12 * sp.abs())).to_numpy()
+        i = 0
+        while i < len(d):
+            if not same[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(d) and same[j + 1]:
+                j += 1
+            a = i - 1  # the run starts on the first close that already shows the value
+            w = d.iloc[a: j + 1]
+            if len(w) >= 7 and w["close"].max() > w["close"].min():
+                frozen.append({"start": w["date"].iloc[0].strftime("%Y-%m-%d"), "end": w["date"].iloc[-1].strftime("%Y-%m-%d"),
+                               "value": _num(sp.iloc[a], 6), "lo": _num(w["close"].min(), 6), "hi": _num(w["close"].max(), 6),
+                               **({"block0": int(w["close_block"].iloc[0]), "block1": int(w["close_block"].iloc[-1])}
+                                  if "close_block" in w else {})})
+            i = j + 1
+    bar = []
+    gate = next((r for r in regimes if r.get("key") == "emission_gate"), None)
+    if gate and "net_share_over_bar" in d:
+        g = d[(d["date"] >= pd.Timestamp(str(gate["date"]), tz="UTC")) & d["net_share_over_bar"].notna()]
+        above = (g["net_share_over_bar"] > 0).to_numpy()
+        for k in range(1, len(g)):
+            if above[k] != above[k - 1]:
+                r = g.iloc[k]
+                bar.append({"date": r["date"].strftime("%Y-%m-%d"), "dir": "above" if above[k] else "below",
+                            "rank": int(r["net_rank"]) if pd.notna(r.get("net_rank")) else None})
+    return {"frozen": frozen, "bar": bar}
+
+
+def _selling_curves(settings: Settings) -> dict | None:
+    """Per day and rule: the TAO received so far, and the value with the unsold alpha priced at that day's pool."""
+    c = _read(settings, "selling_curves")
+    if c is None or c.empty:
+        return None
+    rules = [k for k in c.columns if k != "date" and ":" not in k]
+    return {"date": [pd.Timestamp(t).strftime("%Y-%m-%d") for t in c["date"]],
+            "received": {k: [_num(v, 7) for v in c[k]] for k in rules},
+            "value": {k: [_num(v, 7) for v in c[f"{k}:value"]] for k in rules if f"{k}:value" in c}}
+
+
 def _point(settings: Settings) -> dict | None:
     m = _read(settings, "model_metrics")
     if m is None:
@@ -185,6 +261,9 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
     oos = [_iso(x) for x in summary["oos"]] if summary.get("oos") else None  # the daily backtest's first/last origin
     from alphacast.evaluation import ledger
 
+    regimes = [{k: r.get(k) for k in ("key", "short", "date", "title", "description", "approximate", "source")}
+               | {"date": str(r["date"])} for r in load_regimes()]
+    issued = summary.get("issued") or summary.get("made")
     return {
         "meta": {
             "netuid": s.netuid, "asof": _iso(asof),
@@ -204,9 +283,12 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
         "metrics": [] if pm is None else _metrics(pm),
         "calibration": {} if pc is None else _calibration(pc),
         "daily": _daily(daily),
-        "regimes": [{k: r.get(k) for k in ("key", "short", "date", "title", "description", "approximate", "source")}
-                    | {"date": str(r["date"])} for r in load_regimes()],
+        "regimes": regimes,
+        "pool": _pool(s, daily),
+        "annotations": _annotations(daily, regimes),
+        "previous": ledger.previous_issue(issued),
         "selling": _json(s, "selling_backtest.json"),
+        "selling_curves": _selling_curves(s),
         "point": _point(s),
         "replay": _replay(s),
     }

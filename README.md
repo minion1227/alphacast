@@ -190,7 +190,7 @@ backtest replays.
 ### 7. Data-quality finding worth knowing if you build on dTAO
 
 On SN61 the swap-v3 `AlphaSqrtPrice` storage **froze at 0.004071 from late June to mid-August 2026**
-while the real pool price moved between 0.004 and 0.008. Every price in this project is therefore taken
+while the real pool price moved between about 0.004 and 0.009 (daily closes 0.0041 to 0.0087). Every price in this project is therefore taken
 from the reserves and verified against the runtime's `swap_currentAlphaPrice` (see "Data" below).
 
 **Backtesting pitfall: Chronos cross-learning leaks the future.** Chronos-2 and Chronos-3 forecast every series
@@ -216,7 +216,7 @@ lexical embeddings that the OpenAI embedding mode is meant to address.
 | Component | Status |
 |---|---|
 | Chain ingestion, features, all 10 point learners (incl. PyTorch and TensorFlow), stacking, all 7 distribution models (incl. Chronos-3 on CPU), backtests, SQLite warehouse and views, BI exports, report, FastAPI, Streamlit, RAG (offline), notebooks | **run end-to-end on real data** |
-| Unit and end-to-end tests | 69 passed (synthetic fixtures, no network) |
+| Unit and end-to-end tests | 75 passed (synthetic fixtures, no network) |
 | PySpark parity test | written; needs Java, so it runs in CI |
 | PostgreSQL, MongoDB, Redis, Airflow, Docker, Kubernetes, S3, Snowflake, BigQuery, Databricks, R benchmark, OpenAI generation | code and config written but **not executed** in the reference run (need Docker, accounts or keys) |
 | Other subnets | the pipeline runs for any netuid (`NETUID=19 alphacast pipeline`), but **every result above is SN61 only**; no cross-subnet comparison has been run yet |
@@ -289,7 +289,7 @@ Rust toolchain) and makes every number auditable.
 The decoded price is checked against the runtime's own `swap_currentAlphaPrice`
 (`alphacast check-price`). That check caught a real data trap: on SN61 the swap-v3 `AlphaSqrtPrice`
 storage **froze at 0.004071 from late June to mid-August 2026** while the true pool price moved between
-0.004 and 0.008. A naive "read the sqrt price" decoder would have flattened six weeks of history right
+about 0.004 and 0.009. A naive "read the sqrt price" decoder would have flattened six weeks of history right
 before the September rally. The reserve ratio matches the runtime in every regime (exactly after June
 2026, within 0.03% while swap-v3 was active), so it is the price used everywhere. Public archive nodes meter historical reads, so the
 ingester spreads them across several endpoints with paced workers, exponential cool-down and resumable
@@ -382,11 +382,20 @@ exports it as a static site, which the `pages` workflow publishes to GitHub Page
 (there the analyst searches the knowledge base in the browser). In either form the page also reads the SN61
 pool straight from the Bittensor chain with every block, about every 12 seconds (`live.js`: batched Substrate
 JSON-RPC to public Finney nodes, with the storage keys precomputed in the bundle). The page shows the current
-price, block, 24-hour change and pool depth. The outlook opens on one chart: the observed price up to the forecast
-origin, the issued forecast range (fixed once published) and the live price as a single labelled point, with a
-4h · 12h · 1d · 7d selector that switches the range, target time and backtest coverage together; any horizon on the
-accuracy page opens it there. Numbers show their real value on first paint; a live number that changes flashes only
-the digits that changed, and the chart is redrawn only when the displayed price moves. **Replay a forecast** picks a
+price, block, 24-hour change and pool depth. The outlook opens on one wide chart titled with the subnet and horizon ("SN61 · 7-day forecast"),
+with the horizon (4h · 12h · 1d · 7d), the history shown (1M to 1Y) and the units along its top edge. It plots the observed
+price up to the forecast origin, the issued forecast range (fixed once published) and the live price as a single
+point. The chart labels what matters directly: the weeks when the stored swap price was frozen while the reserves
+moved, the days SN61 crossed the emission bar, and when the forecast was issued. Selecting any point opens
+**Inspect this block** beside the chart (below it on a phone): block, timestamp, TAO and alpha reserves, and the
+price worked out from them. **Compare with previous issue** outlines the earlier issue's 80% range over the new one
+and states how far the median moved and how much the range widened or narrowed for the target both share, or says
+there is no shared target (4-hour issues never share one). Each page has its own form: the accuracy page leads with
+its figure (skill against a labelled zero line) with the method below it; the track record is a forecast log in
+which each forecast reads Issued → Target reached → Scored; the miner page plots the TAO two selling rules have
+earned on the same path and marks when they first drift apart. Numbers show their real value on first paint; a live
+number flashes only the digits that changed, nothing pulses or loops, and the chart is redrawn only when the
+displayed price moves. **Replay a forecast** picks a
 completed forecast (a walk-forward backtest origin, or a published forecast once the ledger has scored one), shows
 what was known at the time, and reveals the price path step by step, misses included. With the system's
 reduced-motion setting, all motion is off. If no
