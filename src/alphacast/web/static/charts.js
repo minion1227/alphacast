@@ -249,7 +249,11 @@
       if (!inX(v.x)) continue;
       const x = X(v.x);
       el("line", { x1: x, x2: x, y1: mT, y2: mT + ph, stroke: P.axis, "stroke-width": 1, "stroke-dasharray": v.dash || null }, plot);
-      if (v.label) {
+      if (v.label && v.flat) {  // a horizontal label beside the line, flipped to the left near the right edge
+        const w = textW(v.label, 11, 600), right = x + 6 + w <= mL + pw;
+        el("text", { x: right ? x + 6 : x - 6, y: mT + 11, "text-anchor": right ? "start" : "end", "font-size": 11, "font-weight": 600,
+          fill: P.ink2, stroke: P.surface, "stroke-width": 4, "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = v.label;
+      } else if (v.label) {
         const t = el("text", { x: x - 5, y: mT + 4, transform: `rotate(-90 ${x - 5} ${mT + 4})`, "text-anchor": "end",
           "font-size": 10.5, fill: P.ink2 }, svg);
         t.textContent = v.label;
@@ -294,6 +298,21 @@
       if (h.label) el("text", { x: mL + 6, y: y - 6, "font-size": 11, fill: P.ink2, stroke: P.surface, "stroke-width": 4,
         "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = h.label;
     }
+    // ---- single labelled points (a live price, an outcome): text in ink, the mark carries the colour.
+    // flash: a ring that pings twice, for a value that just changed
+    for (const p of spec.points || []) {
+      if (!finite(p.y) || !inX(p.x)) continue;
+      const cx = X(p.x), cy = Y(p.y), col = p.color || P.blue, r = p.r || 5;
+      if (p.flash) el("circle", { cx, cy, r, fill: col, class: "ac-flash" }, svg);
+      if (p.ring) el("circle", { cx, cy, r: r + 3.5, fill: "none", stroke: col, "stroke-width": 1.5, opacity: 0.55 }, svg);
+      el("circle", { cx, cy, r, fill: p.hollow ? P.surface : col, stroke: p.hollow ? col : P.surface, "stroke-width": p.hollow ? 2.5 : 2 }, svg);
+      if (p.label) {
+        const w = textW(p.label, 11.5, 600), right = p.side ? p.side === "right" : cx + 10 + w <= W - 2;
+        const ly = Math.min(Math.max(cy + 4 + (p.dy || 0), mT + 10), mT + ph - 2);
+        el("text", { x: right ? cx + 10 : cx - 10, y: ly, "text-anchor": right ? "start" : "end", "font-size": 11.5, "font-weight": 600,
+          fill: P.ink, stroke: P.surface, "stroke-width": 4, "stroke-linejoin": "round", "paint-order": "stroke" }, svg).textContent = p.label;
+      }
+    }
     // ---- direct labels at the right end
     for (const l of spec.endLabels || []) {
       el("text", { x: mL + pw + 8, y: Y(l.y) + 4, "font-size": 11.5, fill: P.ink, "font-weight": l.bold ? 600 : 400, class: "ac-late" }, svg).textContent = l.text;
@@ -305,10 +324,14 @@
     const cross = el("line", { y1: mT, y2: mT + ph, stroke: P.tick, "stroke-width": 1, "stroke-dasharray": "2 3", opacity: 0 }, svg);
     const dots = el("g", {}, svg);
     const hit = el("rect", { x: mL, y: mT, width: pw, height: ph, fill: "transparent", class: "hit" }, svg);
-    const move = (evt) => {
+    const nearest = (evt) => {
       const r = svg.getBoundingClientRect(), px = ((evt.clientX - r.left) / r.width) * W, xv = X.inv(px);
       let best = -1, bd = Infinity;
       hx.forEach((v, i) => { const dd = Math.abs(v - xv); if (inX(v) && dd < bd) { bd = dd; best = i; } });
+      return best;
+    };
+    const move = (evt) => {
+      const best = nearest(evt);
       if (best < 0) return;
       const content = spec.tooltip(best, hx[best]);
       if (!content) { leave(); return; }
@@ -326,6 +349,10 @@
     hit.addEventListener("pointermove", move);
     hit.addEventListener("pointerdown", move);
     hit.addEventListener("pointerleave", leave);
+    if (spec.onClick) {  // the nearest hover point is selectable (the page offers a keyboard route as well)
+      hit.style.cursor = "pointer";
+      hit.addEventListener("click", (evt) => { const best = nearest(evt); if (best >= 0) spec.onClick(best, hx[best]); });
+    }
   }
 
   // ---------------------------------------------------------------- horizontal bars

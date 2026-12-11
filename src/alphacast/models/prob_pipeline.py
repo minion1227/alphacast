@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from alphacast.config import Settings
+from alphacast.evaluation import replay
 from alphacast.evaluation.probabilistic import (
     BASELINES,
     LEVELS,
@@ -175,6 +176,7 @@ def run_prob(settings: Settings, chronos: bool | None = None, intraday: bool = T
     a = settings.artifacts_dir
     a.mkdir(parents=True, exist_ok=True)
     oof_all.to_parquet(a / "prob_oof.parquet", index=False)
+    replay.frame(oof_all, COMBO).to_parquet(a / "prob_replay.parquet", index=False)  # slim copy for the dashboard
     scores.to_parquet(a / "prob_metrics.parquet", index=False)
     calib.to_parquet(a / "prob_calibration.parquet", index=False)
     fc.to_parquet(a / "prob_forecast.parquet", index=False)

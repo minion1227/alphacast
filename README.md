@@ -181,7 +181,9 @@ Existing rows are never edited. Once a target snapshot exists, the run scores th
 ranges, and range width. Missed daily runs are counted too.
 
 The dashboard's **Track record** page and `GET /track-record` show the count, misses, coverage, width and
-skill. Until 30 forecasts per horizon have matured, the page marks them as too few to judge.
+skill. Until 30 forecasts per horizon have matured, the page marks them as too few to judge. Each scored
+forecast can also be replayed on the **Replay a forecast** page, labelled "Published forecast" to keep it apart from
+backtest replays.
 
 ### 7. Data-quality finding worth knowing if you build on dTAO
 
@@ -212,7 +214,7 @@ lexical embeddings that the OpenAI embedding mode is meant to address.
 | Component | Status |
 |---|---|
 | Chain ingestion, features, all 10 point learners (incl. PyTorch and TensorFlow), stacking, all 7 distribution models (incl. Chronos-3 on CPU), backtests, SQLite warehouse and views, BI exports, report, FastAPI, Streamlit, RAG (offline), notebooks | **run end-to-end on real data** |
-| Unit and end-to-end tests | 63 passed (synthetic fixtures, no network) |
+| Unit and end-to-end tests | 68 passed (synthetic fixtures, no network) |
 | PySpark parity test | written; needs Java, so it runs in CI |
 | PostgreSQL, MongoDB, Redis, Airflow, Docker, Kubernetes, S3, Snowflake, BigQuery, Databricks, R benchmark, OpenAI generation | code and config written but **not executed** in the reference run (need Docker, accounts or keys) |
 | Other subnets | the pipeline runs for any netuid (`NETUID=19 alphacast pipeline`), but **every result above is SN61 only**; no cross-subnet comparison has been run yet |
@@ -378,8 +380,14 @@ exports it as a static site, which the `pages` workflow publishes to GitHub Page
 (there the analyst searches the knowledge base in the browser). In either form the page also reads the SN61
 pool straight from the Bittensor chain with every block, about every 12 seconds (`live.js`: batched Substrate
 JSON-RPC to public Finney nodes, with the storage keys precomputed in the bundle). The page shows the current
-price, block, 24-hour change and pool depth, and plots the live price on the forecast fan. Changed numbers count to their new value,
-and charts draw in when a page opens; with the system's reduced-motion setting, all of this motion is off. If no
+price, block, 24-hour change and pool depth. The outlook opens on one chart: the observed price up to the forecast
+origin, the issued forecast range (fixed once published) and the live price as a single labelled point, with a
+4h · 12h · 1d · 7d selector that switches the range, target time and backtest coverage together; any horizon on the
+accuracy page opens it there. Numbers show their real value on first paint; a live number that changes flashes only
+the digits that changed, and the chart is redrawn only when the displayed price moves. **Replay a forecast** picks a
+completed forecast (a walk-forward backtest origin, or a published forecast once the ledger has scored one), shows
+what was known at the time, and reveals the price path step by step, misses included. With the system's
+reduced-motion setting, all motion is off. If no
 node answers, the page falls back to the snapshot. The Streamlit version (`dashboard/app.py`)
 runs on Streamlit Community Cloud. Both read the committed `snapshot/` folder (about 5 MB of model outputs)
 when there is no local run.

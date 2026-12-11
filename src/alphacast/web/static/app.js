@@ -6,7 +6,7 @@
   const AC = window.ACCharts;
   const $ = (s, r = document) => r.querySelector(s);
   let D = null;
-  const state = { fanSpan: 30, histSpan: 182, accH: 1, ptH: 1, wH: 7, accFreq: "4h", accAll: 0, hidden: {}, chat: [], busy: false };
+  const state = { heroH: "1d:7", rpSrc: "bt", rpFreq: "1d", rpPick: null, rpShown: null, rpK: 0, fanSpan: 30, histSpan: 182, accH: 1, ptH: 1, wH: 7, accFreq: "4h", accAll: 0, hidden: {}, chat: [], busy: false };
 
   // ------------------------------------------------------------------ icons (24px, stroke)
   const ICONS = {
@@ -32,6 +32,7 @@
     book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
     download: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>',
     ext: '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
   };
   const GITHUB = '<path fill="currentColor" stroke="none" d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0C17.3 4.8 18.3 5.1 18.3 5.1c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/>';
@@ -136,7 +137,8 @@
     while (t <= base) t += DAY;
     return t;
   }
-  // a number that follows the chain: when it changes, it counts to the new value and flashes (animateTicks)
+  // a number that follows the chain: when it changes, the new value shows at once and the digits that changed
+  // flash green (up) or red (down). A number never passes through values it did not have (animateTicks).
   const TICK_FMT = { tau: (v) => tau(v), block: (v) => `#${num(Math.round(v))}`, usd: (v) => `$${v.toFixed(v < 10 ? 3 : 2)}` };
   const tickEl = (key, v, fmt) => `<span data-tick="${key}" data-v="${v}" data-fmt="${fmt}">${TICK_FMT[fmt](v)}</span>`;
   const tickPrev = {};
@@ -146,50 +148,10 @@
       const k = e.dataset.tick, v = +e.dataset.v, prev = tickPrev[k], fmt = TICK_FMT[e.dataset.fmt];
       tickPrev[k] = v;
       if (prev === undefined || fmt(prev) === fmt(v)) return;
-      e.classList.add("tick", v > prev ? "up" : "down");
-      if (reduceMotion()) return;
-      const t0 = performance.now(), dur = 700;
-      const step = (now) => {
-        const a = Math.min(1, (now - t0) / dur);
-        e.textContent = fmt(prev + (v - prev) * (1 - (1 - a) ** 3));
-        if (a < 1 && e.isConnected) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    });
-  }
-  // When a page (or a re-rendered part) opens, its headline numbers count up from zero. Live numbers
-  // ([data-tick]) and change pills keep their own behaviour.
-  const COUNT_SEL = ".hero .big, .kpi .val, .hero-side .stat .r, .strat .v";
-  const NUM_RE = /\d[\d,]*(?:\.\d+)?/g;
-  function countUp(root) {
-    if (!root || reduceMotion()) return;
-    root.querySelectorAll(COUNT_SEL).forEach((el, k) => {
-      if (el.querySelector("[data-tick]") || el.closest("[data-live]")) return;
-      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
-      while (walk.nextNode()) if (!walk.currentNode.parentElement.closest(".pill")) nodes.push(walk.currentNode);
-      nodes.forEach((tn) => {
-        const orig = tn.nodeValue, ms = [...orig.matchAll(NUM_RE)];
-        if (!ms.length) return;
-        const at = (f) => {
-          let out = "", last = 0;
-          for (const m of ms) {
-            const raw = m[0], dec = (raw.split(".")[1] || "").length, v = parseFloat(raw.replace(/,/g, "")) * f;
-            out += orig.slice(last, m.index) + (raw.includes(",")
-              ? v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec));
-            last = m.index + raw.length;
-          }
-          return out + orig.slice(last);
-        };
-        const t0 = performance.now() + 150 + k * 70, dur = 1300;
-        tn.nodeValue = at(0);
-        const step = (now) => {
-          if (!tn.isConnected) return;
-          const a = Math.max(0, Math.min(1, (now - t0) / dur));
-          tn.nodeValue = a < 1 ? at(1 - (1 - a) ** 3) : orig;
-          if (a < 1) requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      });
+      const a = fmt(prev), b = fmt(v);
+      let i = 0;
+      while (i < b.length && a[i] === b[i]) i++;
+      e.innerHTML = `${esc(b.slice(0, i))}<span class="tick ${v > prev ? "up" : "down"}">${esc(b.slice(i))}</span>`;
     });
   }
   // row index for staggered bars and cards (CSS reads --i)
@@ -204,7 +166,8 @@
       });
     });
   }
-  const opened = (root) => { stagger(root); countUp(root); };
+  // numbers render with their real value on first paint; only rows and cards are staggered in
+  const opened = (root) => stagger(root);
 
   // ------------------------------------------------------------------ islands (re-renderable parts of a page)
   let islands = {};
@@ -286,7 +249,8 @@
     const prog = (v, target) => `<div class="prog"><div class="bar"><i style="width:${v * 100}%"></i><u style="left:${target}%"></u></div><span>${pct(v, 1)}</span></div>`;
     const body = rows.map((r) => `<tr><td class="strong">${unit(r.h)}</td><td>${prog(r.cov80, 80)}</td><td>${prog(r.cov95, 95)}</td>
       <td class="r">${r.w80.toFixed(1)}%</td><td class="r">${r.mape.toFixed(2)}%</td><td class="r strong">${sgn(r.skill * 100)}${ci(r)}</td>
-      <td class="r">${solidEdge(r) ? '<span class="badge yes">yes</span>' : '<span class="badge no">within noise</span>'}</td></tr>`).join("");
+      <td class="r">${solidEdge(r) ? '<span class="badge yes">yes</span>' : '<span class="badge no">within noise</span>'}</td>
+      <td class="r">${(D.forecast[freq] || []).some((x) => x.h === r.h) ? `<a href="#/" data-hero="${freq}:${r.h}">Open →</a>` : ""}</td></tr>`).join("");
     return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Horizon</th>
       <th title="How often the real price landed inside the 80% range. Close to 80% (the tick) means the ranges are honest.">80% range held</th>
       <th title="How often the real price landed inside the 95% range. Close to 95% means honest.">95% range held</th>
@@ -294,6 +258,7 @@
       <th class="r" title="Typical distance between the median forecast and the real price.">Median miss</th>
       <th class="r" title="CRPS skill vs the tougher of two random-walk baselines that re-estimate their spread at every forecast origin. Above 0 beats it. Underneath: the 95% block-bootstrap interval.">vs baseline</th>
       <th class="r" title="Yes when the 95% bootstrap interval for the skill stays above 0.">Solid?</th>
+      <th class="r" title="Open the outlook at this horizon: today's range and the live price against it">Forecast now</th>
       </tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
@@ -333,7 +298,9 @@
     const verdict = !rows.length ? "" : solid.length
       ? `The interval clears zero at <b>${list(solid)}</b>${weak.length ? `; from ${weak[0]} on it includes zero, so the evidence weakens as the horizon extends` : ""}.`
       : `No interval clears zero on this grid: ${freq === "1d" ? "the daily results are exploratory" : "no edge is shown"}.`;
-    el.innerHTML = `<div class="ch"></div><p class="verdict">${verdict}</p>`;
+    const open = rows.filter((r) => (D.forecast[freq] || []).some((x) => x.h === r.h));
+    el.innerHTML = `<div class="ch"></div><p class="verdict">${verdict}</p>${open.length ? `<p class="hz-links">Open the current forecast:
+      ${open.map((r) => `<a href="#/" data-hero="${freq}:${r.h}">${hl(r.h)}</a>`).join(" · ")} <span class="muted">(or select a point on the chart)</span></p>` : ""}`;
     if (!rows.length) return;
     AC.xy($(".ch", el), {
       height: 340, label: `Combined forecast skill with 95% intervals, ${freq === "1d" ? "daily" : "4-hour"} grid`,
@@ -345,6 +312,7 @@
         label: `${sgn(r.skill * 100)} [${sgn(r.lo * 100)}, ${sgn(r.hi * 100)}]`, short: sgn(r.skill * 100) })),
       series: [{ name: D.meta.headline, x: hs, y: rows.map((r) => r.skill * 100), color: P.blue, width: 2.4, markers: true, r: 5 }],
       hoverX: hs,
+      onClick: (i, h) => { if ((D.forecast[freq] || []).some((x) => x.h === h)) openHero(freq, h); },
       tooltip: (i, h) => {
         const r = rows[i];
         return { title: `${hl(h)} ahead`, rows: [
@@ -353,17 +321,124 @@
           ...(r.p !== null && r.p !== undefined ? [{ label: "p-value (Holm)", value: `${r.p < 0.001 ? "<0.001" : r.p.toFixed(3)}${r.p_holm !== null && r.p_holm !== undefined ? ` (${r.p_holm < 0.001 ? "<0.001" : r.p_holm.toFixed(3)})` : ""}` }] : []),
           { label: "80% range held", value: pct(r.cov80, 1) },
           ...(r.n ? [{ label: "Forecasts scored", value: num(r.n) }] : [])],
-          note: `Against ${esc(label(r.base || "rw_historical"))}` };
+          note: `Against ${esc(label(r.base || "rw_historical"))}. Select to open the current ${hl(h)} forecast.` };
       },
     });
+  }
+
+  // ------------------------------------------------------------------ the outlook hero: one horizon, live
+  // The range, target, coverage and chart follow the selected horizon. The issued forecast never moves;
+  // the live price is a single point that is redrawn only when the price itself changes.
+  const HERO_OPTS = [["4h:1", "4h"], ["4h:3", "12h"], ["1d:1", "1d"], ["1d:7", "7d"]];
+  const hzShort = (freq, h) => (freq === "1d" ? `${h}d` : `${4 * h}h`);
+  const hzLong = (freq, h) => (freq === "1d" ? `${h}-day` : `${4 * h}-hour`);
+  const hzHours = (k) => { const [fq, h] = k.split(":"); return (fq === "1d" ? 24 : 4) * +h + (fq === "1d" ? 0.5 : 0); };
+  const sgnR = (v) => sgn(v, Math.abs(v) < 10 ? 1 : 0);
+  function heroPick() {
+    let [freq, h] = String(state.heroH).split(":");
+    h = +h;
+    if (!(D.forecast[freq] || []).some((r) => r.h === h)) {
+      const d = D.forecast["1d"];
+      freq = "1d"; h = d[d.length - 1].h; state.heroH = `1d:${h}`;
+    }
+    const f = D.forecast[freq];
+    return { freq, h, f, r: f.find((x) => x.h === h) };
+  }
+  // the price path the chart shows before the forecast origin: 4-hour closes for intraday horizons
+  function heroHistory(freq, h, t0, c0) {
+    if (freq === "4h" && D.replay && D.replay["4h"]) {
+      const m = [...window.ACReplay.series4h(D.replay["4h"]).entries()].filter(([t]) => t < t0 - 60000).sort((a, b) => a[0] - b[0]);
+      const k = m.slice(-(h <= 1 ? 12 : 18));
+      if (k.length) return { x: [...k.map((p) => p[0]), t0], y: [...k.map((p) => p[1]), c0] };
+    }
+    const d = D.daily, n = d.date.length, days = freq === "4h" ? 4 : h >= 7 ? 30 : 10;
+    const x = d.date.slice(n - days - 1).map((s) => closeT(dayT(s))), y = d.close.slice(n - days - 1);
+    if (x[x.length - 1] < t0 - 60000) { x.push(t0); y.push(c0); }
+    return { x, y };
+  }
+  let heroLast = null;
+  function heroChart(host, freq, h) {
+    const f = D.forecast[freq], rows = f.filter((r) => r.h <= h), c0 = f[0].last, t0 = originT(f[0]), P = AC.palette();
+    const hist = heroHistory(freq, h, t0, c0), fx = [t0, ...rows.map(obsT)], span = fx[fx.length - 1] - hist.x[0];
+    const band = (a, b, alpha) => ({ x: fx, lo: [c0, ...rows.map((r) => q(r, a))], hi: [c0, ...rows.map((r) => q(r, b))], alpha });
+    const mk = (flash) => {
+      const s = lv(), tl = s && ltime(s), narrow = host.clientWidth < 560;
+      const hoverX = [...hist.x, ...fx.slice(1), ...(s ? [tl] : [])];
+      return {
+        height: narrow ? 236 : 280, top: 20, right: 14, label: `Observed price and the ${hzLong(freq, h)} forecast range`,
+        x: { type: "time", min: hist.x[0], max: Math.max(fx[fx.length - 1], tl || 0) + span * (narrow ? 0.2 : 0.12) },
+        y: { fmt: axisNum, n: 4 },
+        bands: [band(0.025, 0.975, 0.13), band(0.1, 0.9, 0.3)],
+        series: [{ name: "observed", x: hist.x, y: hist.y, color: P.blue, width: 2.2 },
+          { name: "median", x: fx, y: [c0, ...rows.map((r) => r.median)], color: P.orange, width: 1.8, dash: "4 4" }],
+        vlines: [{ x: t0, label: "Forecast origin", flat: true, dash: "3 3" }],
+        points: s ? [{ x: tl, y: s.price, color: upColor(), r: 5.5, ring: true, flash, dy: 16, label: `Live ${tau(s.price, 5)}` }] : [],
+        hoverX,
+        tooltip: (i, t) => {
+          if (s && i === hoverX.length - 1) {
+            const r = nextRow(f, tl) || rows[rows.length - 1];
+            return { title: `Now · ${stamp(t)}`, rows: [{ color: upColor(), label: "Live price", value: tau(s.price) },
+              { label: "vs forecast-origin price", value: sgn(chg(s.price, c0)) },
+              { label: `80% range, ${stamp(obsT(r))}`, value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` }], note: `Block #${num(s.block)}` };
+          }
+          if (i < hist.x.length) {
+            return { title: i === hist.x.length - 1 ? `Forecast origin · ${stamp(t)}` : stamp(t),
+              rows: [{ color: P.blue, label: "Observed", value: tau(hist.y[i]) }],
+              note: i === hist.x.length - 1 && issuedT() ? `The forecast was built on this snapshot and published ${stamp(issuedT())}.` : "" };
+          }
+          const r = rows[i - hist.x.length];
+          return { title: `${stamp(t)} · ${hzLong(freq, r.h)} target`, rows: [
+            { color: P.orange, label: "Median", value: tau(r.median) },
+            { label: "80% range", value: `${q(r, 0.1).toFixed(5)} – ${q(r, 0.9).toFixed(5)}` },
+            { label: "95% range", value: `${q(r, 0.025).toFixed(5)} – ${q(r, 0.975).toFixed(5)}` }] };
+        },
+      };
+    };
+    const chart = AC.xy(host, mk(false));
+    const s0 = lv();
+    heroLast = s0 ? tau(s0.price) : null;
+    // A new block whose price reads the same (to the 6 decimals shown) changes nothing here: the pool price
+    // drifts by ~1e-12 every block, and the block age already ticks beside the price.
+    liveHooks["isl-hero"] = () => {
+      const s = lv();
+      if (!s || !chart || tau(s.price) === heroLast) return;
+      const flash = heroLast !== null && !reduceMotion();
+      heroLast = tau(s.price);
+      chart.update(mk(flash));
+    };
+  }
+  function heroMain(el) {
+    const { freq, h, f, r } = heroPick(), c0 = f[0].last, key = `${freq}:${h}`;
+    const opts = HERO_OPTS.filter(([k]) => { const [fq, hh] = k.split(":"); return (D.forecast[fq] || []).some((x) => x.h === +hh); });
+    if (!opts.some(([k]) => k === key)) opts.push([key, hzShort(freq, h)]);  // e.g. 24h or 3d, opened from the accuracy page
+    opts.sort((a, b) => hzHours(a[0]) - hzHours(b[0]));
+    const m = metric(freq, h, D.meta.headline);
+    const evidence = m && m.cov80 !== null && m.cov80 !== undefined
+      ? `In backtesting, <b>${pct(m.cov80, 1)}</b> of ${num(m.n)} ${hzLong(freq, h)} closes landed inside the model's 80% range. <a href="#/accuracy">View accuracy →</a>` : "";
+    const P = AC.palette();
+    el.innerHTML = `<div class="hero-top"><div class="eyebrow">${hzLong(freq, h)} outlook · SN${D.meta.netuid}</div>${seg("heroH", "isl-hero", opts, "Forecast horizon")}</div>
+      <div class="big range">${q(r, 0.1).toFixed(5)}<span class="to">–</span>${q(r, 0.9).toFixed(5)}<span class="unit">TAO per alpha</span></div>
+      <div class="meta rmeta">80% forecast range for <b style="color:var(--text)">${stamp(obsT(r))}</b><br>${statusEl(r, freq)} · Median ${tau(r.median, 5)} ${pill(chg(r.median, c0))} ${vs("vs forecast-origin price", VS_ORIGIN)}</div>
+      ${evidence ? `<p class="lead evidence">${evidence}</p>` : ""}
+      <div class="hero-chart"></div>
+      <div class="legend hero-legend"><span><i class="ln" style="background:${P.blue}"></i>Observed</span>
+        <span><i class="bx" style="background:rgba(var(--c-blue-rgb),.38)"></i>80% range</span><span><i class="bx" style="background:rgba(var(--c-blue-rgb),.15)"></i>95%</span>
+        <span><i class="dash" style="border-color:${P.orange}"></i>Median</span>${lv() ? '<span><i class="dt" style="background:var(--up)"></i>Live price</span>' : ""}</div>
+      <p class="muted">That is ${sgnR(chg(q(r, 0.1), c0))} to ${sgnR(chg(q(r, 0.9), c0))} from the forecast-origin price ${tau(c0, 5)}. The direction is
+        ${leaning(r.p_up)} (${pb(r.p_up, r.p_up_b)} chance of ending higher), so read the range, not the median.</p>`;
+    heroChart($(".hero-chart", el), freq, h);
+  }
+  // open the outlook at one horizon (from the accuracy page)
+  function openHero(freq, h) {
+    state.heroH = `${freq}:${h}`;
+    if (/^#?\/?$/.test(location.hash)) route(); else location.hash = "#/";
   }
 
   // ------------------------------------------------------------------ page: 7-day outlook
   function pageOutlook() {
     const f = D.forecast["1d"];
     if (!f || !f.length) return head("7-day outlook", "No forecast yet. Run <code>alphacast train-prob</code> first.");
-    const c0 = f[0].last, r1 = f[0], r7 = f[f.length - 1], asof = T(D.meta.asof);
-    const lo95 = q(r7, 0.025), hi95 = q(r7, 0.975), span = hi95 - lo95, pos = (v) => (100 * (v - lo95)) / span;
+    const c0 = f[0].last, r1 = f[0], r7 = f[f.length - 1];
     const nModels = Object.keys(r1.weights || {}).length;
     const acc = D.metrics.filter((r) => r.freq === "1d" && r.model === D.meta.headline).sort((a, b) => a.h - b.h);
     const solid = acc.filter(solidEdge).map((r) => r.h);
@@ -374,27 +449,8 @@
         ? [`${Math.max(...solid4h)} hours`, "On the 4-hour grid, where the 95% interval stays above 0. No daily horizon clears 0 yet."]
         : ["none yet", "No horizon's 95% interval for the skill stays above 0."];
     const rNext = nextRow(f, Date.now()), rN = rNext || r7;  // the first target still ahead; else the last one
-    const m7 = metric("1d", r7.h, D.meta.headline);
-    const evidence = m7 && m7.cov80 !== null
-      ? `In backtesting, <b>${pct(m7.cov80, 1)}</b> of ${num(m7.n)} ${r7.h}-day closes landed inside the model's 80% range. <a href="#/accuracy">View accuracy →</a>`
-      : "";
 
-    const hero = `<section class="hero"><div class="hero-grid"><div>
-        <div class="eyebrow">${r7.h}-day outlook · SN${D.meta.netuid}</div>
-        <div class="big range">${q(r7, 0.1).toFixed(5)}<span class="to">–</span>${q(r7, 0.9).toFixed(5)}<span class="unit">TAO per alpha</span></div>
-        <div class="meta rmeta">80% forecast range for <b style="color:var(--text)">${dShort(obsT(r7))}</b> · Median ${tau(r7.median, 5)} ${pill(chg(r7.median, c0))} ${vs("vs forecast-origin price", VS_ORIGIN)}</div>
-        ${evidence ? `<p class="lead evidence">${evidence}</p>` : ""}
-        <div class="ruler" aria-hidden="true"><div class="track">
-          <div class="b95" style="left:0;width:100%"></div>
-          <div class="b80" style="left:${pos(q(r7, 0.1))}%;width:${pos(q(r7, 0.9)) - pos(q(r7, 0.1))}%"></div>
-          <div class="b50" style="left:${pos(q(r7, 0.25))}%;width:${pos(q(r7, 0.75)) - pos(q(r7, 0.25))}%"></div>
-          <div class="now" style="left:${pos(c0)}%"></div><div class="med" style="left:${pos(r7.median)}%"></div></div>
-          <div class="ticks"><span style="left:${pos(q(r7, 0.1))}%"><b>${q(r7, 0.1).toFixed(5)}</b>10th pct</span>
-          ${Math.min(Math.abs(pos(c0) - pos(q(r7, 0.1))), Math.abs(pos(c0) - pos(q(r7, 0.9)))) > 17 ? `<span style="left:${pos(c0)}%"><b>${c0.toFixed(5)}</b>today</span>` : ""}
-          <span style="left:${pos(q(r7, 0.9))}%"><b>${q(r7, 0.9).toFixed(5)}</b>90th pct</span></div></div>
-        <p class="muted">That is ${sgn(chg(q(r7, 0.1), c0), 0)} to ${sgn(chg(q(r7, 0.9), c0), 0)} from today's ${tau(c0, 5)}. The direction is
-          ${leaning(r7.p_up)} (${pb(r7.p_up, r7.p_up_b)} chance of ending higher), so read the range, not the median.</p>
-      </div><div class="hero-side">
+    const hero = `<section class="hero"><div class="hero-grid">${island("isl-hero", heroMain, "hero-main")}<div class="hero-side">
         ${heroStat()}
         <div class="stat"><div class="l">${rNext ? "Next forecast target" : "Last forecast target"}<small>${stamp(obsT(rN))} · ${statusEl(rN, "1d")}<br>80% range ${q(rN, 0.1).toFixed(5)} – ${q(rN, 0.9).toFixed(5)}</small></div><div class="r">${tau(rN.median)}${pill(chg(rN.median, c0))}<small class="vs-b">vs origin</small></div></div>
         <div class="stat"><div class="l">Chance of ending higher<small>after 7 days</small></div><div class="r">${pb(r7.p_up, r7.p_up_b)}<div class="meter"><i style="width:${r7.p_up * 100}%"></i></div></div></div>
@@ -472,7 +528,7 @@
       ${sec("The week ahead", "Median forecast and the range the price should land in, for each of the next 7 days.")}
       <div class="card">${rangeTable(f, "1d")}</div>
       <div class="card">${island("isl-fan", fan)}</div>
-      ${sec("How reliable have these ranges been?", `Walk-forward backtest${period() ? `, ${period()}` : ""}: every day scored without look-ahead. For forecasts scored after they were published, see the <a href="#/track">track record</a>.`)}
+      ${sec("How reliable have these ranges been?", `Walk-forward backtest${period() ? `, ${period()}` : ""}: every day scored without look-ahead. For forecasts scored after they were published, see the <a href="#/track">track record</a>, or <a href="#/replay">replay a single forecast</a>.`)}
       <div class="grid g3">
         ${kpi("80% ranges held, 1 day ahead", acc[0] ? pct(acc[0].cov80) : "n/a", "Target 80%. Close means the ranges are honest.", "shield", true)}
         ${kpi("Better than the baseline, 1 day", acc[0] ? sgn(acc[0].skill * 100) : "n/a", `CRPS skill vs the tougher of two adaptive random walks${acc[0] && hasCI(acc[0]) ? `; 95% interval ${sgn(acc[0].lo * 100)} to ${sgn(acc[0].hi * 100)}` : ""}.`, "target")}
@@ -689,6 +745,175 @@
     </div>`;
   }
 
+  // ------------------------------------------------------------------ page: replay a forecast
+  const RP = window.ACReplay;
+  let rpTimer = null, rpChart = null;
+  const rpCtx = () => ({ daily: D.daily, closeOff: closeOff(), levels: (D.replay || {}).levels, R4: (D.replay || {})["4h"] });
+  const rpPublished = () => ((D.track && D.track.rows) || []).filter((r) => r.realised_price !== null && r.realised_price !== undefined
+    && r.q100 !== null && r.q100 !== undefined).sort((a, b) => T(b.target_obs_time) - T(a.target_obs_time));
+  // the forecasts on offer for the current source and grid, newest first
+  function rpItems() {
+    const fq = state.rpFreq;
+    if (state.rpSrc === "pub") {
+      return rpPublished().filter((r) => r.freq === fq).map((r, k) => ({ key: `p:${fq}:${k}`,
+        label: `${fq === "1d" ? whenD(r.horizon) : `${4 * r.horizon} hours ahead`} · from ${stamp(T(String(r.obs_time).replace(" ", "T")))}`,
+        miss: !r.in80, make: () => RP.fromPublished(r, rpCtx()) }));
+    }
+    const R = D.replay && D.replay[fq];
+    if (!R) return [];
+    const L = D.replay.levels, lo = L.indexOf(0.1), hi = L.indexOf(0.9), last = R.h.length - 1;
+    return RP.completed(R).reverse().map((i) => {
+      const y = R.y[i][last], qq = R.q[i][last];
+      return { key: `b:${fq}:${i}`, label: fq === "1d" ? `${dShort(dayT(R.t[i]))} close` : stamp(T(R.t[i])),
+        miss: !(y >= qq[lo] && y <= qq[hi]), make: () => RP.fromBacktest(R, i, fq, rpCtx()) };
+    });
+  }
+  function rpStop() { if (rpTimer) { clearTimeout(rpTimer); rpTimer = null; } }
+  function rpSpec(it, k) {
+    const P = AC.palette(), steps = it.path.x.length - 1, done = k >= steps, rev = RP.upTo(it, k), host = $("#isl-rp .rp-chart");
+    const narrow = host && host.clientWidth < 560, v = it.verdict, tg = it.target;
+    const ys = [...it.hist.y, ...it.path.y, ...[it.fan.lo95, it.fan.hi95, it.fan.lo80, it.fan.hi80].flat()].filter((x) => x !== null && Number.isFinite(x));
+    const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo) * 0.08;
+    const bands = [...(it.fan.lo95.every((x) => x !== null) ? [{ x: it.fan.x, lo: it.fan.lo95, hi: it.fan.hi95, alpha: 0.13 }] : []),
+      { x: it.fan.x, lo: it.fan.lo80, hi: it.fan.hi80, alpha: 0.3 }];
+    const hoverX = [...it.hist.x, ...it.path.x.slice(1, k + 1)];
+    const end = it.fan.x[it.fan.x.length - 1], span = end - it.hist.x[0];
+    return {
+      height: narrow ? 290 : 360, top: 20, right: 14, label: "Replay: the forecast and what the price did next",
+      x: { type: "time", min: it.hist.x[0], max: end + span * (narrow ? 0.22 : 0.14) },
+      y: { fmt: axisNum, n: 5, min: lo - pad, max: hi + pad },
+      bands,
+      series: [{ name: "known", x: it.hist.x, y: it.hist.y, color: P.blue, width: 2.2 },
+        { name: "median", x: it.fan.x, y: it.fan.med, color: P.orange, width: 1.8, dash: "4 4" },
+        ...(k > 0 ? [{ name: "after", x: rev.x, y: rev.y, color: P.ink, width: 2.4, markers: !narrow, r: 2.6 }] : [])],
+      vlines: [{ x: it.t0, label: it.kind === "bt" ? "Forecast origin" : "Forecast issued", flat: true, dash: "3 3" }],
+      points: done ? [{ x: tg.t, y: tg.y, r: 6.5, color: v.inside ? P.blue : P.red, ring: true,
+        label: `Actual ${tau(tg.y, 5)} · ${v.inside ? "inside" : `${v.side} the`} 80% range` }]
+        : k > 0 ? [{ x: rev.x[k], y: rev.y[k], r: 4.5, color: P.ink }] : [],
+      hoverX,
+      tooltip: (i, t) => {
+        if (i < it.hist.x.length) return { title: stamp(t), rows: [{ color: P.blue, label: "Known at the time", value: tau(it.hist.y[i]) }] };
+        const j = i - it.hist.x.length + 1, f = it.fan.x.indexOf(t);
+        return { title: stamp(t), rows: [{ color: P.ink, label: "What happened", value: tau(it.path.y[j]) },
+          ...(f > 0 ? [{ label: "Forecast 80% range", value: `${it.fan.lo80[f].toFixed(5)} – ${it.fan.hi80[f].toFixed(5)}` }] : [])] };
+      },
+    };
+  }
+  function rpPaint(it, k) {
+    const steps = it.path.x.length - 1, done = k >= steps, v = it.verdict, tg = it.target;
+    const unit = it.freq === "1d" ? (steps === 1 ? "day" : "days") : (steps === 1 ? "bar" : "4-hour bars");
+    const sc = $("#rp-scrub"), at = $("#rp-at"), out = $("#rp-out"), btn = $('#isl-rp [data-rp="reveal"]');
+    if (sc) { sc.value = k; sc.setAttribute("aria-valuetext", k ? `Revealed to ${stamp(it.path.x[k])}` : "Only what was known at the forecast origin"); }
+    if (at) at.textContent = k ? `Revealed to ${stamp(it.path.x[k])} · ${k} of ${steps} ${unit}` : `Known: data up to ${stamp(it.t0)}`;
+    if (btn) btn.lastChild.textContent = done ? "Replay again" : "Reveal outcome";
+    if (out) {
+      const rng = `${tg.lo.toFixed(5)} – ${tg.hi.toFixed(5)}`, when = stamp(tg.t);
+      out.innerHTML = !done
+        ? `<b>What happened next?</b> The forecast put the price most likely between <b>${rng}</b> by ${when} (80% range), with a median of ${tau(tg.med, 5)}.
+           Press <b>Reveal outcome</b> to watch the path, drag the slider to step through it, or jump to the final outcome.`
+        : `<span class="badge ${v.inside ? "yes" : "gold"}">${v.inside ? "Inside the 80% range" : "Outside the 80% range"}</span>
+           The price at ${when} was <b>${tau(tg.y, 5)}</b>${v.inside ? `, inside the forecast range ${rng}` : `, ${v.miss.toFixed(1)}% ${v.side} the forecast range ${rng}`}
+           (${sgn(chg(tg.y, it.c0))} from the forecast-origin price).${v.n > 1 ? ` Along the way it was inside the range at ${v.hits} of ${v.n} horizons.` : ""}
+           <span class="muted">An honest 80% range misses about one time in five, so a single miss is expected; the rate over many forecasts is what counts.</span>`;
+    }
+    if (rpChart) rpChart.update(rpSpec(it, k));
+  }
+  let rpCurrent = null;
+  function rpSet(k) { if (!rpCurrent) return; state.rpK = Math.max(0, Math.min(k, rpCurrent.path.x.length - 1)); rpPaint(rpCurrent, state.rpK); }
+  function rpReveal() {
+    rpStop();
+    if (!rpCurrent) return;
+    const steps = rpCurrent.path.x.length - 1;
+    if (reduceMotion()) { rpSet(steps); return; }
+    let k = state.rpK >= steps ? 0 : state.rpK;
+    const dt = Math.max(180, Math.min(650, 2600 / steps));
+    const tick = () => { k += 1; rpSet(k); if (k < steps) rpTimer = setTimeout(tick, dt); else rpTimer = null; };
+    rpSet(k); rpTimer = setTimeout(tick, 250);
+  }
+  function pubEmpty() {
+    const t = D.track;
+    const pend = ((t && t.rows) || []).filter((r) => r.freq === state.rpFreq && (r.realised_price === null || r.realised_price === undefined))
+      .sort((a, b) => T(String(a.target_obs_time).replace(" ", "T")) - T(String(b.target_obs_time).replace(" ", "T")));
+    const first = pend[0];
+    return callout("No published forecast has matured yet", t && t.n_issued
+      ? `The ledger has recorded ${num(t.n_issued)} forecasts since ${stamp(T(t.since))}.${first ? ` The first ${state.rpFreq === "1d" ? "daily" : "4-hour"} one to mature targets
+         <b>${stamp(T(String(first.target_obs_time).replace(" ", "T")))}</b> and is scored by the next daily run after that.` : ""} Until then, the backtest replays show the same model on past data.`
+      : "The daily job starts the ledger with its next run; each forecast becomes replayable here once its target snapshot is scored.",
+      `<a href="#/track">Track record →</a>`, "shield");
+  }
+  function replayView(el) {
+    rpStop();
+    rpChart = null; rpCurrent = null;
+    const pubN = rpPublished().length;
+    const ctl = `<div class="rp-ctl">${seg("rpSrc", "isl-rp", [["bt", "Backtest replay"], ["pub", `Published forecasts${pubN ? ` (${pubN})` : ""}`]], "Which forecasts")}
+      ${seg("rpFreq", "isl-rp", [["4h", "Next 24 hours"], ["1d", "Next 7 days"]], "Forecast grid")}</div>`;
+    const items = rpItems();
+    if (!items.length) {
+      el.innerHTML = ctl + (state.rpSrc === "pub" ? pubEmpty() : "<p>No backtest replays in this snapshot. Run <code>alphacast train-prob</code>.</p>");
+      return;
+    }
+    let k = items.findIndex((x) => x.key === state.rpPick);
+    if (k < 0) { k = 0; state.rpPick = items[0].key; }
+    if (state.rpShown !== state.rpPick) { state.rpShown = state.rpPick; state.rpK = 0; }  // a new forecast starts hidden
+    const it = items[k].make(), steps = it.path.x.length - 1;
+    rpCurrent = it;
+    state.rpK = Math.min(state.rpK, steps);
+    const hits = items.filter((x) => !x.miss).length, since = items[items.length - 1].label;
+    const P = AC.palette();
+    el.innerHTML = `${ctl}
+      <div class="rp-pick">
+        <button type="button" class="btn" data-rp="older"${k >= items.length - 1 ? " disabled" : ""}>← Earlier</button>
+        <select id="rp-select" aria-label="Choose a forecast to replay">${items.map((x, j) => `<option value="${x.key}"${j === k ? " selected" : ""}>${esc(x.label)}${j === 0 ? " · latest" : ""}</option>`).join("")}</select>
+        <button type="button" class="btn" data-rp="newer"${k === 0 ? " disabled" : ""}>Later →</button>
+        <span class="rp-more"><button type="button" class="btn ghost" data-rp="latest">Latest completed</button>
+        <button type="button" class="btn ghost" data-rp="random">Surprise me</button>
+        ${items.some((x) => x.miss) ? '<button type="button" class="btn ghost" data-rp="miss">Show me a miss</button>' : ""}</span>
+      </div>
+      <p class="rp-kind"><span class="badge ${it.kind === "bt" ? "no" : "gold"}">${it.kind === "bt" ? "Backtest replay" : "Published forecast"}</span>
+        ${it.kind === "bt" ? `Walk-forward backtest: the model was fitted only on data up to ${stamp(it.t0)}. It was not published at the time.`
+          : `Published ${stamp(it.issued)} from the pool snapshot of ${stamp(it.t0)}, and saved in the ledger before its outcome existed.`}</p>
+      <div class="rp-chart"></div>
+      <div class="legend" style="margin-top:6px"><span><i class="ln" style="background:${P.blue}"></i>Known at the time</span>
+        <span><i class="bx" style="background:rgba(var(--c-blue-rgb),.38)"></i>Forecast 80% range</span>${it.fan.lo95.every((x) => x !== null) ? '<span><i class="bx" style="background:rgba(var(--c-blue-rgb),.15)"></i>95%</span>' : ""}
+        <span><i class="dash" style="border-color:${P.orange}"></i>Median</span><span><i class="ln" style="background:${P.ink}"></i>What happened</span></div>
+      <div class="rp-play">
+        <button type="button" class="btn primary" data-rp="reveal">${icon("play")}<span>Reveal outcome</span></button>
+        <input type="range" id="rp-scrub" min="0" max="${steps}" step="1" value="${state.rpK}" aria-label="Step through what happened after the forecast">
+        <button type="button" class="btn" data-rp="final">Show final outcome</button>
+        <span class="rp-at" id="rp-at"></span>
+      </div>
+      <div class="rp-out" id="rp-out" aria-live="polite"></div>
+      <p class="rp-stats">${it.kind === "bt"
+        ? `Across the <b>${num(items.length)}</b> completed backtest forecasts offered here (from ${esc(since)}), the ${state.rpFreq === "1d" ? "7-day" : "24-hour"} 80% range held <b>${pct(hits / items.length, 1)}</b> of the time; target 80%. Misses are included.`
+        : `${num(items.length)} scored published forecast${items.length > 1 ? "s" : ""} on this grid; the 80% range held ${num(hits)} time${hits === 1 ? "" : "s"}.`}</p>`;
+    rpChart = AC.xy($(".rp-chart", el), rpSpec(it, state.rpK));
+    rpPaint(it, state.rpK);
+  }
+  function rpAction(a) {
+    const items = rpItems();
+    let k = items.findIndex((x) => x.key === state.rpPick);
+    if (a === "reveal") { rpReveal(); return; }
+    if (a === "final") { rpStop(); if (rpCurrent) rpSet(rpCurrent.path.x.length - 1); return; }
+    if (a === "older") k = Math.min(items.length - 1, k + 1);
+    else if (a === "newer") k = Math.max(0, k - 1);
+    else if (a === "latest") k = 0;
+    else if (a === "random" && items.length > 1) { let j = k; while (j === k) j = Math.floor(Math.random() * items.length); k = j; }
+    else if (a === "miss") { const m = items.map((x, j) => (x.miss && j !== k ? j : -1)).filter((j) => j >= 0); if (m.length) k = m[Math.floor(Math.random() * m.length)]; }
+    state.rpPick = items[Math.max(0, k)].key;
+    runIsland("isl-rp");
+    const again = document.querySelector(`#isl-rp [data-rp="${a}"]`);
+    if (again && !again.disabled) again.focus(); else { const sel = $("#rp-select"); if (sel) sel.focus(); }
+  }
+  function pageReplay() {
+    const R = D.replay || {}, n1 = R["1d"] ? RP.completed(R["1d"]).length : 0, n4 = R["4h"] ? RP.completed(R["4h"]).length : 0;
+    return `<div class="view">${head("Replay a <em>forecast</em>",
+      "Pick a forecast whose outcome is known. See exactly what it said with only the data available then, and reveal what the price did next. Misses are included.",
+      [...(n1 ? [`<b>${n1}</b> daily backtest forecasts`] : []), ...(n4 ? [`<b>${n4}</b> four-hour backtest forecasts`] : []),
+        `Published forecasts come from the <a href="#/track">track record</a>`])}
+      <div class="card">${island("isl-rp", replayView, "rp")}</div>
+    </div>`;
+  }
+
   // ------------------------------------------------------------------ page: miner strategy
   function pageMiner() {
     const sb = D.selling;
@@ -845,6 +1070,7 @@
     { id: "history", group: "Research", title: "Market history", icon: "history", render: pageHistory },
     { id: "accuracy", group: "Research", title: "Model accuracy", icon: "target", render: pageAccuracy },
     { id: "track", group: "Research", title: "Track record", icon: "shield", render: pageTrack },
+    { id: "replay", group: "Research", title: "Replay a forecast", icon: "play", render: pageReplay },
     { id: "miner", group: "Research", title: "Miner strategy", icon: "gem", render: pageMiner },
     { id: "analyst", group: "Assistant", title: "Ask the analyst", icon: "chat", render: pageAnalyst },
   ];
@@ -896,7 +1122,7 @@
   // (liveHooks: no re-render, so a tooltip survives) and count the changed numbers. When the status changes,
   // re-render the islands that depend on it.
   let liveHooks = {};
-  const LIVE_ISLANDS = ["isl-fan", "isl-hist"];
+  const LIVE_ISLANDS = ["isl-fan", "isl-hist", "isl-hero"];
   function rerun(id, animate) {
     if (!document.getElementById(id)) return;
     AC.quiet = !animate;
@@ -911,8 +1137,9 @@
       document.querySelectorAll("[data-live]").forEach((e) => { const fn = LIVE_PARTS[e.dataset.live]; if (fn) e.outerHTML = fn(e.dataset.live); });
     } finally { AC.quiet = false; }
     if (ch.status) LIVE_ISLANDS.forEach((id) => rerun(id, false));
-    else if (ch.block && document.getElementById("isl-fan")) {
-      if (liveHooks["isl-fan"]) liveHooks["isl-fan"](); else rerun("isl-fan", false);
+    else if (ch.block) {
+      Object.entries(liveHooks).forEach(([id, fn]) => { if (document.getElementById(id)) fn(); });
+      if (!liveHooks["isl-fan"] && document.getElementById("isl-fan")) rerun("isl-fan", false);
     }
     if (ch.block) { const c = $("#asof-chip"); c.classList.remove("beat"); void c.offsetWidth; c.classList.add("beat"); }
     animateTicks();
@@ -931,6 +1158,7 @@
     const r = ROUTES.find((x) => x.id === id) || ROUTES[0];
     islands = {};
     liveHooks = {};
+    rpStop();
     AC.hideTip();
     $("#view").innerHTML = r.render();
     Object.keys(islands).forEach(runIsland);
@@ -982,12 +1210,20 @@
       const b = document.querySelector(`#${isl} [data-hide="${m}"]`); if (b) b.focus();  // keep keyboard focus on the same toggle
       return;
     }
+    const hz = e.target.closest("[data-hero]");
+    if (hz) { e.preventDefault(); const [fq, h] = hz.dataset.hero.split(":"); openHero(fq, +h); return; }
+    const rp = e.target.closest("[data-rp]");
+    if (rp) { rpAction(rp.dataset.rp); return; }
     const q2 = e.target.closest("[data-ask]");
     if (q2) { ask(q2.dataset.ask); return; }
     if (e.target.closest("[data-action=csv]")) { csv(); return; }
     if (e.target.closest("#theme")) { setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark", true); return; }
     if (e.target.closest("#menu")) { $("#app").classList.toggle("nav-open"); return; }
     if (e.target.closest("#scrim")) $("#app").classList.remove("nav-open");
+  });
+  document.addEventListener("input", (e) => { if (e.target.id === "rp-scrub") { rpStop(); rpSet(+e.target.value); } });
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "rp-select") { state.rpPick = e.target.value; runIsland("isl-rp"); const sel = $("#rp-select"); if (sel) sel.focus(); }
   });
   document.addEventListener("submit", (e) => { if (e.target.id === "ask-form") { e.preventDefault(); ask($("#ask-in").value); } });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {

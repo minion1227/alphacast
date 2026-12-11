@@ -178,3 +178,48 @@ def test_the_analyst_passages_never_show_undefined_numbers():
         assert texts["model_report"].startswith("Point forecasts · RMSE") and "reference model" in texts["model_report"]
     if "distribution_accuracy" in texts:
         assert texts["distribution_accuracy"].startswith("Forecast range · CRPS")
+
+
+REPLAY_JS = TIME_JS.parent / "replay.js"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_a_replay_shows_what_was_known_then_the_path_and_an_honest_verdict():
+    """replay.js: a backtest origin becomes history up to the origin, the fan, the path after it and the
+    verdict at the last horizon; origins without every outcome are not offered; a published forecast too."""
+    script = REPLAY_JS.read_text(encoding="utf-8") + r"""
+    const RP = globalThis.ACReplay, off = (21 * 60 + 10) * 60000, lv = [0.025, 0.1, 0.5, 0.9, 0.975];
+    const fan = (c) => [0.8 * c, 0.9 * c, c, 1.1 * c, 1.2 * c];
+    const R = { levels: lv, h: [1, 2, 3], t: ["2026-01-01", "2026-01-02", "2026-01-03"], c: [1, 2, 3],
+      q: [[fan(1), fan(1), fan(1)], [fan(2), fan(2), fan(2)], [fan(3), fan(3), fan(3)]],
+      y: [[1.05, 1.5, 1.0], [2, 2, null], [3, 3, 0.5 * 3]] };
+    const daily = { date: ["2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03"], close: [0.9, 0.95, 1, 2, 3] };
+    const ctx = { daily, closeOff: off, levels: lv };
+    const a = RP.fromBacktest(R, 0, "1d", ctx), c = RP.fromBacktest(R, 2, "1d", ctx);
+    const p = RP.fromPublished({ freq: "1d", horizon: 1, obs_time: "2026-01-02 21:10:00+00:00", target_obs_time: "2026-01-03 21:10:00+00:00",
+      issued: "2026-01-03T00:30:00Z", last_close: 2, q100: 1.8, q500: 2, q900: 2.2, realised_price: 3 }, ctx);
+    console.log(JSON.stringify({ completed: RP.completed(R), t0: a.t0, hist: a.hist, fanx: a.fan.x.length, path: a.path,
+      va: a.verdict, vc: c.verdict, up1: RP.upTo(a, 1).x.length, vp: p.verdict, phist: p.hist.x, ppath: p.path, kind: [a.kind, p.kind] }));
+    """
+    o = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    day, off = 86400000, (21 * 60 + 10) * 60000
+    t0 = 1767225600000 + off  # 2026-01-01 21:10 UTC: the close the forecast is built on
+    assert o["completed"] == [0, 2]  # origin 1 still waits for its 3-day outcome
+    assert o["t0"] == t0 and o["hist"]["x"][-1] == t0 and o["hist"]["y"] == [0.9, 0.95, 1]  # nothing after the origin
+    assert o["fanx"] == 4 and o["path"]["x"] == [t0 + k * day for k in range(4)] and o["path"]["y"] == [1, 1.05, 1.5, 1.0]
+    assert o["va"] == {"inside": True, "side": "inside", "miss": 0, "hits": 2, "n": 3}  # a miss at day 2 along the way
+    assert o["vc"]["side"] == "below" and round(o["vc"]["miss"], 1) == 44.4  # 1.5 vs the range's floor 2.7
+    assert o["up1"] == 2
+    assert o["kind"] == ["bt", "pub"] and o["vp"]["side"] == "above" and o["vp"]["n"] == 1
+    assert o["phist"][-1] == t0 + day and o["ppath"]["y"] == [2, 3]
+
+
+def test_the_bundle_carries_backtest_replays(data):
+    rp = data.get("replay")
+    assert rp and {"1d", "4h"} <= set(rp)
+    for fq in ("1d", "4h"):
+        r = rp[fq]
+        assert len(r["t"]) == len(r["c"]) == len(r["q"]) == len(r["y"]) > 0
+        assert all(q is None or q == sorted(q) for row in r["q"] for q in row)
+        assert any(all(v is not None for v in ys) for ys in r["y"])  # at least one completed forecast to replay
+    assert '<script src="replay.js"></script>' in (TIME_JS.parent / "index.html").read_text(encoding="utf-8")

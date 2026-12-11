@@ -151,6 +151,14 @@ BROWSER_RPC = ["https://archive.chain.opentensor.ai", "https://bittensor-finney.
                "https://entrypoint-finney.opentensor.ai"]
 
 
+def _replay(settings: Settings) -> dict | None:
+    """Recent out-of-sample forecasts of the headline model, for "Replay a forecast" (None before a run)."""
+    from alphacast.evaluation import replay
+
+    rep = _read(settings, "prob_replay")
+    return None if rep is None or rep.empty else replay.bundle(rep)
+
+
 def _chain(settings: Settings) -> dict:
     """What the page needs to read the subnet's pool live from the chain: endpoints and storage keys."""
     k = substrate.subnet_keys(settings.netuid)
@@ -200,6 +208,7 @@ def build(settings: Settings | None = None, live: bool = False) -> dict:
                     | {"date": str(r["date"])} for r in load_regimes()],
         "selling": _json(s, "selling_backtest.json"),
         "point": _point(s),
+        "replay": _replay(s),
     }
 
 
