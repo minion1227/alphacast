@@ -393,7 +393,8 @@ and states how far the median moved and how much the range widened or narrowed f
 there is no shared target (4-hour issues never share one). Each page has its own form: the accuracy page leads with
 its figure (skill against a labelled zero line) with the method below it; the track record is a forecast log in
 which each forecast reads Issued → Target reached → Scored; the miner page plots the TAO two selling rules have
-earned on the same path and marks when they first drift apart. Numbers show their real value on first paint; a live
+earned on the same path and marks when they first drift apart. The sidebar can be resized by dragging its edge, or folded to an icon rail with the thin « tab on that
+edge (or the [ key); both choices are remembered. Numbers show their real value on first paint; a live
 number flashes only the digits that changed, nothing pulses or loops, and the chart is redrawn only when the
 displayed price moves. **Replay a forecast** picks a
 completed forecast (a walk-forward backtest origin, or a published forecast once the ledger has scored one), shows

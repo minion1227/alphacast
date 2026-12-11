@@ -15,6 +15,12 @@
     try { t = localStorage.getItem("ac-theme"); } catch (e) {}
     if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", t);
+    /* the navigation's saved layout: an icon rail or the full sidebar, and its width */
+    try {
+      if (localStorage.getItem("ac-side") === "rail") document.documentElement.setAttribute("data-side", "rail");
+      var w = +localStorage.getItem("ac-side-w");
+      if (w >= 220 && w <= 420) document.documentElement.style.setProperty("--side-w", w + "px");
+    } catch (e) {}
   })();
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -32,6 +38,9 @@
     <nav class="nav" id="nav" aria-label="Pages"></nav>
     <div class="pulse" id="pulse"></div>
   </aside>
+  <div class="side-grip" id="side-grip" role="separator" aria-orientation="vertical" aria-controls="side" tabindex="0"
+       aria-label="Resize navigation" aria-valuemin="72" aria-valuemax="420" title="Drag to resize · double-click to reset"></div>
+  <button class="side-fold" id="side-fold" type="button" aria-controls="side" aria-expanded="true" aria-label="Collapse navigation"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6.5 3 3.5 6l3 3M9.5 3 6.5 6l3 3"/></svg></button>
   <div class="scrim" id="scrim"></div>
   <div class="main">
     <header class="topbar">

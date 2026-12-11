@@ -106,9 +106,10 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
         stroke-linecap: round; stroke-linejoin: round; }
 
 /* ------------------------------------------------------------------ layout */
-.app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; }
+.app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh;
+       transition: grid-template-columns .28s var(--ease); }
 .side {
-  position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column;
+  position: sticky; top: 0; height: 100vh; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column;
   padding: 22px 16px 18px; border-right: 1px solid var(--line);
   background: var(--side-bg); backdrop-filter: blur(18px) saturate(140%);
 }
@@ -546,6 +547,46 @@ pre.json { margin: 0; max-height: 360px; overflow: auto; font-size: 12px; line-h
         display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); }
 .loading { display: grid; place-items: center; min-height: 60vh; color: var(--text-3); }
 .menu-btn { display: none; }
+.nav a > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* navigation layout: drag the sidebar's edge to resize it; fold it to an icon rail (the << tab on its edge, or "[") */
+:root { --rail-w: 72px; }
+.side-grip { position: fixed; top: 0; bottom: 0; left: calc(var(--side-w) - 4px); width: 8px; z-index: 45;
+             cursor: col-resize; touch-action: none; transition: left .28s var(--ease); }
+.side-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 2px;
+                    background: var(--gold); opacity: 0; transition: opacity .15s var(--ease) .1s; }
+.side-grip:hover::after, .side-grip:focus-visible::after, .app.resizing .side-grip::after { opacity: .85; }
+.side-grip:focus-visible { outline: none; }
+/* a thin << tab in the middle of the sidebar's edge folds it to the rail; >> unfolds it */
+.side-fold { position: fixed; top: 50%; left: calc(var(--side-w) - 8px); z-index: 46; width: 16px; height: 30px; padding: 0;
+             display: grid; place-items: center; transform: translateY(-50%); cursor: pointer;
+             border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text-3);
+             transition: left .28s var(--ease), color .15s var(--ease), border-color .15s var(--ease); }
+.side-fold svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
+.side-fold:hover, .side-fold:focus-visible { color: var(--text); border-color: var(--line-2, var(--text-3)); }
+.app.resizing, .app.resizing .side-grip, .app.resizing .side-fold { transition: none; }
+.app.resizing { cursor: col-resize; user-select: none; }
+@media (min-width: 981px) {
+  html[data-side="rail"] .app { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+  html[data-side="rail"] .side-grip { left: calc(var(--rail-w) - 4px); }
+  html[data-side="rail"] .side-fold { left: calc(var(--rail-w) - 8px); }
+  html[data-side="rail"] .side-fold svg { transform: scaleX(-1); }
+  html[data-side="rail"] .side { padding: 22px 12px 18px; overflow: visible; z-index: 40; }
+  html[data-side="rail"] .brand { justify-content: center; padding: 4px 0 18px; }
+  html[data-side="rail"] .brand > span:last-child { display: none; }
+  html[data-side="rail"] .nav-label { height: 1px; margin: 12px 10px; overflow: hidden; color: transparent; background: var(--line); }
+  html[data-side="rail"] .nav a { justify-content: center; padding: 11px 0; }
+  html[data-side="rail"] .nav a.on::before { left: -12px; }
+  /* the page name becomes a tooltip beside its icon, on hover and on keyboard focus */
+  html[data-side="rail"] .nav a > span {
+    position: absolute; left: calc(100% + 14px); top: 50%; transform: translate(-4px, -50%); z-index: 70;
+    padding: 6px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 12.5px; font-weight: 600;
+    box-shadow: var(--shadow); opacity: 0; pointer-events: none; overflow: visible;
+    transition: opacity .15s var(--ease), transform .15s var(--ease);
+  }
+  html[data-side="rail"] .nav a:hover > span, html[data-side="rail"] .nav a:focus-visible > span { opacity: 1; transform: translate(0, -50%); }
+  html[data-side="rail"] .pulse { display: none; }
+}
 .scrim { display: none; }
 
 /* ------------------------------------------------------------------ responsive */
@@ -562,6 +603,7 @@ pre.json { margin: 0; max-height: 360px; overflow: auto; font-size: 12px; line-h
   .app.nav-open .side { transform: none; box-shadow: var(--shadow-lg); }
   .app.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .35); }
   .menu-btn { display: inline-grid; }
+  .side-fold, .side-grip { display: none; }
   .topbar, .content, .foot { padding-left: 20px; padding-right: 20px; }
   .g3, .g2, .g-7-5 { grid-template-columns: 1fr; }
   .phead h1 { font-size: 31px; }

@@ -1391,6 +1391,7 @@
     if (e.target.closest("[data-action=csv]")) { csv(); return; }
     if (e.target.closest("#theme")) { setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark", true); return; }
     if (e.target.closest("#menu")) { $("#app").classList.toggle("nav-open"); return; }
+    if (e.target.closest("#side-fold")) { setRail(!isRail()); return; }
     if (e.target.closest("#scrim")) $("#app").classList.remove("nav-open");
   });
   document.addEventListener("input", (e) => { if (e.target.id === "rp-scrub") { rpStop(); rpSet(+e.target.value); } });
@@ -1407,6 +1408,63 @@
     if (!saved) setTheme(e.matches ? "dark" : "light", false);
   });
   window.addEventListener("hashchange", route);
+
+  // ---------------------------------------------------------------- navigation layout
+  // Full sidebar or an icon rail, and the sidebar's width; both saved. The page head applies them before first paint.
+  const SIDE = { min: 220, max: 420, def: 268, rail: 72, snap: 150 };
+  const isRail = () => document.documentElement.getAttribute("data-side") === "rail";
+  const sideW = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--side-w")) || SIDE.def;
+  const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } };
+  function syncSide() {
+    const rail = isRail(), b = $("#side-fold"), g = $("#side-grip");
+    const label = rail ? "Expand navigation" : "Collapse navigation";
+    b.setAttribute("aria-expanded", String(!rail)); b.setAttribute("aria-label", label); b.title = `${label} ( [ )`;
+    g.setAttribute("aria-valuenow", String(Math.round(rail ? SIDE.rail : sideW())));
+  }
+  function setRail(on, save = true) {
+    if (on) document.documentElement.setAttribute("data-side", "rail"); else document.documentElement.removeAttribute("data-side");
+    AC.hideTip(); syncSide();
+    if (save) store("ac-side", on ? "rail" : "full");
+  }
+  function setSideW(w, save = true) {
+    w = Math.round(Math.min(SIDE.max, Math.max(SIDE.min, w)));
+    document.documentElement.style.setProperty("--side-w", `${w}px`); syncSide();
+    if (save) store("ac-side-w", w);
+  }
+  (function sideGrip() {
+    const g = $("#side-grip"), app = $("#app");
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); g.setPointerCapture(e.pointerId); app.classList.add("resizing");
+      const move = (ev) => {  // left of the snap point the sidebar folds to the rail; right of it, it follows the pointer
+        if (ev.clientX < SIDE.snap) { if (!isRail()) setRail(true, false); return; }
+        if (isRail()) setRail(false, false);
+        setSideW(ev.clientX, false);
+      };
+      const up = () => {
+        g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up);
+        app.classList.remove("resizing");
+        store("ac-side", isRail() ? "rail" : "full"); if (!isRail()) store("ac-side-w", Math.round(sideW()));
+      };
+      g.addEventListener("pointermove", move); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
+    });
+    g.addEventListener("dblclick", () => { setRail(false); setSideW(SIDE.def); });
+    g.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 48 : 16;
+      if (e.key === "ArrowRight") { if (isRail()) setRail(false); else setSideW(sideW() + step); }
+      else if (e.key === "ArrowLeft") { if (!isRail() && sideW() <= SIDE.min) setRail(true); else if (!isRail()) setSideW(sideW() - step); }
+      else if (e.key === "Enter" || e.key === " ") setRail(!isRail());
+      else if (e.key === "Home") { setRail(false); setSideW(SIDE.def); }
+      else return;
+      e.preventDefault();
+    });
+    document.addEventListener("keydown", (e) => {  // "[" folds or unfolds the navigation, unless typing
+      if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (matchMedia("(max-width: 980px)").matches) return;
+      e.preventDefault(); setRail(!isRail());
+    });
+    syncSide();
+  })();
 
   fetch("data.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((data) => {
     D = data;
