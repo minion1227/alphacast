@@ -282,7 +282,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .hero .lead b { font-weight: 600; }
 .hero .muted { font-size: 14px; color: var(--text-2); margin: 10px 0 0; max-width: 580px; }
 .hero .meta { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13.5px; }
-.hero-side { border-left: 1px solid var(--line); padding-left: 32px; display: flex; flex-direction: column; justify-content: center; }
+.hero-side { border-left: 1px solid var(--line); padding-left: 32px; display: flex; flex-direction: column; justify-content: flex-start; padding-top: 40px; }
 .stat { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0;
         border-bottom: 1px solid var(--line); }
 .stat:last-child { border-bottom: 0; }

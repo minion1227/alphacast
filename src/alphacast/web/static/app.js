@@ -787,7 +787,7 @@
         { name: "median", x: it.fan.x, y: it.fan.med, color: P.orange, width: 1.8, dash: "4 4" },
         ...(k > 0 ? [{ name: "after", x: rev.x, y: rev.y, color: P.ink, width: 2.4, markers: !narrow, r: 2.6 }] : [])],
       vlines: [{ x: it.t0, label: it.kind === "bt" ? "Forecast origin" : "Forecast issued", flat: true, dash: "3 3" }],
-      points: done ? [{ x: tg.t, y: tg.y, r: 6.5, color: v.inside ? P.blue : P.red, ring: true,
+      points: done ? [{ x: tg.t, y: tg.y, r: 6.5, color: v.inside ? P.blue : P.red, ring: true, dy: -22, side: "left",
         label: `Actual ${tau(tg.y, 5)} · ${v.inside ? "inside" : `${v.side} the`} 80% range` }]
         : k > 0 ? [{ x: rev.x[k], y: rev.y[k], r: 4.5, color: P.ink }] : [],
       hoverX,
